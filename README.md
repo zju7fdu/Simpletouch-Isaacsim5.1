@@ -1,4 +1,6 @@
-# SimpleTouch for Isaac Sim 5.1
+# SimpleTouch for Isaac Sim 5.1 · F3
+
+**F3 研究分支**　[四卡训练与配对评测](f3/README.md)使用 S0 导出权重，比较动作条件提前进入注意力与晚期 FiLM。以下为基础模型的训练及仿真说明。
 
 SimpleTouch Fast training and closed-loop evaluation for **UniVTAC Insert Hole** on Isaac Sim 5.1.
 
