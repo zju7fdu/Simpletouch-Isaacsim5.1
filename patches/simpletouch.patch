@@ -1,0 +1,29 @@
+--- a/rlinf/models/embodiment/openpi_pytorch/pi0_model/t3_preprocess_profile.py
++++ b/rlinf/models/embodiment/openpi_pytorch/pi0_model/t3_preprocess_profile.py
+@@ -35,6 +35,7 @@
+ # Backwards-compatible public name used by existing SimpleTac callers/tests.
+ T3_UNIVTAC_PREPROCESS_PROFILE = T3_UNIVTAC_RGB_MARKER_PREPROCESS_PROFILE
+ T3_PREPROCESS_PROFILES = (
++    "s0_isaac51_insert_hole_rgb_v1",
+     T3_LEGACY_PREPROCESS_PROFILE,
+     T3_UNIVTAC_RGB_MARKER_PREPROCESS_PROFILE,
+     T3_UNIVTAC_RGB_PREPROCESS_PROFILE,
+@@ -266,7 +267,17 @@
+         )
+     resolved_task: str | None = None
+     field = "rgb_marker"
+-    if resolved_id == T3_LEGACY_PREPROCESS_PROFILE:
++    if resolved_id == "s0_isaac51_insert_hole_rgb_v1":
++        if task != "insert_hole":
++            raise ValueError("5.1 Insert Hole profile requires insert_hole")
++        resolved_task = task
++        field = "rgb"
++        mean = (0.4269819736578386, 0.470289684722164, 0.578710154854291)
++        std = (0.08926057814682388, 0.026530861155107707, 0.09797728103903801)
++        statistics_source = "univtac_isaac51_train_0_39_50_59"
++        statistics_episodes = (0, 49)
++        statistics_sensors = "left_right_combined"
++    elif resolved_id == T3_LEGACY_PREPROCESS_PROFILE:
+         mean, std = _LEGACY_IMAGENET_MEAN, _LEGACY_IMAGENET_STD
+         statistics_source = "imagenet_fallback"
+         statistics_episodes = None

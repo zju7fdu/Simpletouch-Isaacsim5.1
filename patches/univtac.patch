@@ -1,0 +1,290 @@
+diff --git a/envs/_base_task.py b/envs/_base_task.py
+index 22fc602..018d873 100644
+--- a/envs/_base_task.py
++++ b/envs/_base_task.py
+@@ -715,8 +715,13 @@ class BaseTask(UipcRLEnv):
+ 
+         self.scene.write_data_to_sim()
+         for _ in range(self._active_decimation):
++            recorder = getattr(self, 'command_recorder', None)
++            if recorder is not None:
++                recorder.physics_before()
+             self.sim.step(render=False)
+             self._physics_step_count += 1
++            if recorder is not None:
++                recorder.physics_after()
+ 
+         if render_freq or (self.mode == 'collect' and is_save and save_freq) or (is_save and video_freq) \
+             or (self.mode == 'eval' and not self.in_pre_move):
+@@ -744,6 +749,10 @@ class BaseTask(UipcRLEnv):
+                 obs = self._get_observations()
+             self.video_handler.write(self.get_frame_shot(obs))
+ 
++        recorder = getattr(self, 'command_recorder', None)
++        if recorder is not None and self._physics_step_count % 2 == 0:
++            recorder.observation(obs if obs is not None else self._get_observations())
++
+         step_mean_cost = 0.0
+         step_cost = time.perf_counter() - self.last_step
+         self.last_step = time.perf_counter()
+diff --git a/envs/robot/robot.py b/envs/robot/robot.py
+index cdb4b94..bfe59e6 100644
+--- a/envs/robot/robot.py
++++ b/envs/robot/robot.py
+@@ -137,6 +137,13 @@ class RobotManager:
+ 
+     def set_arm(self, pos:torch.Tensor, vel:torch.Tensor=None, env_ids:slice=None, force:bool=True):
+         '''设置目标位姿'''
++        requested_force = force
++        override = getattr(self.task, 'command_force_override', None)
++        if override is not None:
++            force = bool(override)
++        recorder = getattr(self.task, 'command_recorder', None)
++        if recorder is not None:
++            recorder.event('manager_command', requested_force=requested_force, component='arm', position=pos, velocity=vel, force=force)
+         self.robot.set_joint_position_target(pos, joint_ids=self._arm_ids, env_ids=env_ids)
+         if vel is not None:
+             self.robot.set_joint_velocity_target(vel, joint_ids=self._arm_ids, env_ids=env_ids)
+@@ -148,6 +155,13 @@ class RobotManager:
+ 
+     def set_gripper(self, pos:torch.Tensor, vel:torch.Tensor=None, env_ids:slice=None, force:bool=True):
+         '''设置目标位姿'''
++        requested_force = force
++        override = getattr(self.task, 'command_force_override', None)
++        if override is not None:
++            force = bool(override)
++        recorder = getattr(self.task, 'command_recorder', None)
++        if recorder is not None:
++            recorder.event('manager_command', requested_force=requested_force, component='gripper', position=pos, velocity=vel, force=force)
+         self.robot.set_joint_position_target(pos, joint_ids=self._gripper_ids, env_ids=env_ids)
+         if vel is not None:
+             self.robot.set_joint_velocity_target(vel, joint_ids=self._gripper_ids, env_ids=env_ids)
+@@ -158,6 +172,9 @@ class RobotManager:
+             )
+ 
+     def plan_arm(self, target_pose:Pose, constraint_pose=None, pre_dis=None, time_dilation_factor=None):
++        recorder = getattr(self.task, 'command_recorder', None)
++        if recorder is not None:
++            recorder.event('planner_goal', ee_target=target_pose.totensor(), ee_target_frame='world', ee_target_format='xyz_m_quaternion_wxyz', constraint_pose=constraint_pose, pre_dis=pre_dis, time_dilation_factor=time_dilation_factor)
+         result:MotionGenResult = self.planner.plan_path(
+             curr_joint_pos=self.robot.data.joint_pos[0, :self.robot.num_joints-2],
+             curr_joint_vel=self.robot.data.joint_vel[0, :self.robot.num_joints-2],
+@@ -168,6 +185,13 @@ class RobotManager:
+             time_dilation_factor=time_dilation_factor
+         )
+         
++        if recorder is not None:
++            recorder.event('planner_diagnostics', status=getattr(result, 'status', None),
++                           attempts=getattr(result, 'attempts', None),
++                           valid_query=getattr(result, 'valid_query', None),
++                           position_error=getattr(result, 'position_error', None),
++                           rotation_error=getattr(result, 'rotation_error', None))
++            recorder.event('planner_result', success=bool(result.success.item()), position=result.interpolated_plan.position if result.success.item() else None, velocity=result.interpolated_plan.velocity if result.success.item() else None)
+         if result.success.item():
+             return {
+                 'status': 'Success',
+diff --git a/third_party/TacEx/source/tacex_uipc/libuipc/src/pybind/pyuipc/pyuipc.h b/third_party/TacEx/source/tacex_uipc/libuipc/src/pybind/pyuipc/pyuipc.h
+index 6310305..322fe6f 100644
+--- a/third_party/TacEx/source/tacex_uipc/libuipc/src/pybind/pyuipc/pyuipc.h
++++ b/third_party/TacEx/source/tacex_uipc/libuipc/src/pybind/pyuipc/pyuipc.h
+@@ -1,5 +1,7 @@
+ #pragma once
+ #include <pybind11/pybind11.h>
++// H1: keep the Json caster identical in every binding translation unit.
++#include <pyuipc/common/json.h>
+ #include <functional>
+ #include <uipc/common/type_define.h>
+ #include <uipc/common/exception.h>
+diff --git a/envs/utils/command_recorder.py b/envs/utils/command_recorder.py
+new file mode 100644
+index 0000000..e0af9fa
+--- /dev/null
++++ b/envs/utils/command_recorder.py
+@@ -0,0 +1,187 @@
++"""H1 instrumentation: native commands, sensor acquisitions, and observations.
++
++Opt-in only. No controller/reference transformations and no measured-state labels.
++"""
++from pathlib import Path
++import json
++import time
++import numpy as np
++import h5py
++
++
++def plain(value):
++    if hasattr(value, 'detach'):
++        return value.detach().cpu().numpy().tolist()
++    if isinstance(value, np.ndarray):
++        return value.tolist()
++    if isinstance(value, dict):
++        return {str(k): plain(v) for k, v in value.items()}
++    if isinstance(value, (tuple, list)):
++        return [plain(v) for v in value]
++    if isinstance(value, (str, int, float, bool)) or value is None:
++        return value
++    if hasattr(value, 'tolist'):
++        return value.tolist()
++    return repr(value)
++
++
++class NativeViewRecorder:
++    """Transparent Python proxy; capture arguments BEFORE their native API call."""
++    METHODS = {'set_dof_position_targets', 'set_dof_velocity_targets',
++               'set_dof_actuation_forces', 'set_dof_positions', 'set_dof_velocities'}
++
++    def __init__(self, view, recorder):
++        self.view, self.recorder = view, recorder
++
++    def __getattr__(self, name):
++        method = getattr(self.view, name)
++        if name not in self.METHODS:
++            return method
++        def call(*args, **kwargs):
++            if self.recorder.enabled:
++                # PhysX getters can refresh storage shared with a setter's
++                # input (notably ArticulationData joint_pos during reset).
++                # Never call measured()/any native getter inside this hook.
++                issued = self.recorder.event('native_command', api=name, args=args, kwargs=kwargs,
++                                    preceding_measurement_event_id=self.recorder.last_measured_event_id)
++                result = method(*args, **kwargs)
++                self.recorder.event('native_command_returned', command_event_id=issued['event_id'], api=name)
++                return result
++            return method(*args, **kwargs)
++        return call
++
++
++class CommandRecorder:
++    def __init__(self, task, output_dir):
++        self.task = task
++        self.enabled = True
++        self.root = Path(output_dir)
++        self.root.mkdir(parents=True, exist_ok=False)
++        self.log = (self.root / 'events.jsonl').open('x', buffering=1)
++        self.h5 = h5py.File(self.root / 'observations.h5', 'x')
++        self.event_index = 0
++        self.frame_index = 0
++        self.acquisitions = {}
++        self.last_observation_step = -1
++        self.last_measured_event_id = None
++        self.robot = task._robot_manager.robot
++        self.native_view = self.robot.root_physx_view
++        # A second view owns separate getter buffers. Even reads between
++        # physics steps must not refresh ArticulationData's cached storage.
++        if len(self.native_view.prim_paths) != 1:
++            raise ValueError('H1 accepts exactly one articulation/environment')
++        self.measurement_view = self.robot._physics_sim_view.create_articulation_view(self.native_view.prim_paths[0])
++        controller_storage = self.native_view.get_dof_positions()
++        measured_storage = self.measurement_view.get_dof_positions()
++        if controller_storage.data_ptr() == measured_storage.data_ptr():
++            raise RuntimeError('Measurement and controller views unexpectedly share getter storage')
++        self.robot._root_physx_view = NativeViewRecorder(self.native_view, self)
++        self.sensors = {}
++        for name, camera in task._camera_manager.cameras.items():
++            self.sensors['camera/' + name] = camera
++        for name, tactile in task._tactile_manager.tactiles.items():
++            self.sensors['tactile/' + name] = tactile.sensor
++            self.sensors['tactile_camera/' + name] = tactile.sensor.camera
++        for name, sensor in self.sensors.items():
++            if sensor is None:
++                continue
++            original = sensor._update_buffers_impl
++            def capture(*args, _name=name, _sensor=sensor, _original=original, **kwargs):
++                if not self.enabled:
++                    return _original(*args, **kwargs)
++                start = self.clock()
++                result = _original(*args, **kwargs)
++                event = self.event('sensor_acquisition', sensor=_name, start=start,
++                                   sensor_timestamp=getattr(_sensor, '_timestamp', None),
++                                   sensor_frame=getattr(_sensor, '_frame', None))
++                self.acquisitions[_name] = event
++                return result
++            sensor._update_buffers_impl = capture
++        self.event('episode_begin', joint_names=self.robot.joint_names,
++                   arm_ids=task._robot_manager._arm_ids,
++                   finger_ids=task._robot_manager._gripper_ids,
++                   actual_joint_stiffness=self.robot.data.joint_stiffness,
++                   actual_joint_damping=self.robot.data.joint_damping,
++                   default_joint_position=self.robot.data.default_joint_pos,
++                   independent_measurement_view=True,
++                   physics_dt=task.physics_dt, mode=task.mode,
++                   position_units='arm rad; finger m', velocity_units='arm rad/s; finger m/s',
++                   timestamp_definition='simulation seconds and monotonic acquisition/call brackets; not hardware timestamps')
++
++    def clock(self):
++        return {'wall_monotonic_ns': time.perf_counter_ns(),
++                'wall_unix_ns': time.time_ns(),
++                'physics_step': int(getattr(self.task, '_physics_step_count', -1)),
++                'control_step': int(getattr(self.task, 'step_count', -1)),
++                'sim_time_s': float(self.task.sim.current_time),
++                'in_pre_move': bool(getattr(self.task, 'in_pre_move', True))}
++
++    def event(self, kind, **data):
++        e = dict(self.clock(), event_id=self.event_index, kind=kind, **plain(data))
++        self.log.write(json.dumps(e, allow_nan=False) + '\n')
++        self.event_index += 1
++        return e
++
++    def measured(self):
++        # Read via independent buffers, never the controller's native view.
++        start = self.clock()
++        q = self.measurement_view.get_dof_positions().clone()
++        qd = self.measurement_view.get_dof_velocities().clone()
++        links = self.measurement_view.get_link_transforms().clone()
++        ee = links[:, self.task._robot_manager._body_idx]
++        return {'joint': q, 'joint_velocity': qd,
++                'ee_world_xyz_xyzw': ee,
++                'finger': q[:, self.task._robot_manager._gripper_ids],
++                'acquisition_start': start, 'acquisition_end': self.clock()}
++
++    def physics_before(self):
++        event = self.event('physics_before', joint_position_reference=self.robot._joint_pos_target_sim,
++                   joint_velocity_reference=self.robot._joint_vel_target_sim,
++                   joint_effort_reference=self.robot._joint_effort_target_sim,
++                   measured=self.measured())
++        self.last_measured_event_id = event['event_id']
++
++    def physics_after(self):
++        event = self.event('physics_after', measured=self.measured())
++        self.last_measured_event_id = event['event_id']
++
++    def observation(self, obs):
++        step = int(self.task._physics_step_count)
++        if step == self.last_observation_step:
++            return
++        self.last_observation_step = step
++        group = self.h5.create_group(f'frames/{self.frame_index:06d}')
++        def save(g, value):
++            for key, item in value.items():
++                if isinstance(item, dict):
++                    save(g.create_group(key), item)
++                else:
++                    if hasattr(item, 'detach'):
++                        item = item.detach().cpu().numpy()
++                    if isinstance(item, str):
++                        g.create_dataset(key, data=item, dtype=h5py.string_dtype())
++                    else:
++                        x = np.asarray(item)
++                        g.create_dataset(key, data=x, **({'compression': 'gzip', 'compression_opts': 1} if x.ndim else {}))
++        save(group, obs)
++        contact = {}
++        for name, values in obs.get('tactile', {}).items():
++            depth = values.get('press_depth')
++            if depth is not None:
++                if hasattr(depth, 'detach'): depth = depth.detach().cpu().numpy()
++                contact[name] = {'press_depth_max_mm': float(np.max(depth)),
++                                 'positive_depth_pixels': int(np.count_nonzero(np.asarray(depth)>0))}
++        event = self.event('observation', frame=self.frame_index, measured=self.measured(),
++                           contact=contact, contact_semantics='optical indentation proxy; not force or privileged actor state',
++                           sensor_acquisition_event_ids={k: v['event_id'] for k, v in self.acquisitions.items()})
++        group.attrs['event_id'] = event['event_id']
++        group.attrs['physics_step'] = step
++        group.attrs['sim_time_s'] = event['sim_time_s']
++        self.h5.flush()
++        self.frame_index += 1
++
++    def close(self, **result):
++        self.event('episode_end', frames=self.frame_index, **result)
++        self.enabled = False
++        self.h5.close()
++        self.log.close()

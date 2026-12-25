@@ -1,0 +1,448 @@
+{
+  "metadata": {
+    "action_alignment": "state_t_actions_t_to_t_plus_horizon_minus_1",
+    "action_horizon": 50,
+    "action_semantics": "arm_delta_from_q_t_gripper_absolute",
+    "episodes": [
+      {
+        "episode": 0,
+        "frames": 189,
+        "mtime_ns": 1797846310775735895,
+        "sha256": "aba7f68d076787ae74f52e4625fc55094b32b7e0b8ba80b7f8070cf56955a907",
+        "size_bytes": 9489820
+      },
+      {
+        "episode": 1,
+        "frames": 166,
+        "mtime_ns": 1797846471020635629,
+        "sha256": "ad8067f3b4893fe861e1515688bd1d89aac78d4baa31ed32d03c11e6d054f72c",
+        "size_bytes": 8326012
+      },
+      {
+        "episode": 2,
+        "frames": 165,
+        "mtime_ns": 1797846314095597848,
+        "sha256": "74b1178540a7ca143f8c18cf63d046b0e92e84c6b521fe7012b6d670dadf826c",
+        "size_bytes": 8285029
+      },
+      {
+        "episode": 3,
+        "frames": 236,
+        "mtime_ns": 1797846415298634882,
+        "sha256": "d369455898cac3e67406f76add8096d8c625f07ab1daa88c6825ea912f030831",
+        "size_bytes": 11911020
+      },
+      {
+        "episode": 4,
+        "frames": 204,
+        "mtime_ns": 1797846318141430354,
+        "sha256": "86ffcdea520fbecb2fdf2cfd56e6b59c54ef2501f666e7bbed9c491c5fb03622",
+        "size_bytes": 10253308
+      },
+      {
+        "episode": 5,
+        "frames": 185,
+        "mtime_ns": 1797846329273973592,
+        "sha256": "279390083073e222dd3ca6449834f0abf0b56e64e79033b712cd5e553d75ae6f",
+        "size_bytes": 9286734
+      },
+      {
+        "episode": 6,
+        "frames": 229,
+        "mtime_ns": 1797846450419360978,
+        "sha256": "28a4040237113c40c451af763841a275d1cf151d87d1d4789498ea824e34568a",
+        "size_bytes": 11485849
+      },
+      {
+        "episode": 7,
+        "frames": 179,
+        "mtime_ns": 1797846330149937903,
+        "sha256": "8a685e510bae2168e4f8d6c5fa364788830f8193f6bf48e03ef17b2f0c90a57e",
+        "size_bytes": 8999499
+      },
+      {
+        "episode": 8,
+        "frames": 174,
+        "mtime_ns": 1797846332618837520,
+        "sha256": "fba2d4d2966fc8e378833716b114d95b43aa03c6d7155b8d87b6ad735c946d78",
+        "size_bytes": 8773456
+      },
+      {
+        "episode": 9,
+        "frames": 174,
+        "mtime_ns": 1797846399020242069,
+        "sha256": "8d36199819679daaa93e962e2f12fe613c3ec4171133789497f82df141e07f4a",
+        "size_bytes": 8631820
+      },
+      {
+        "episode": 10,
+        "frames": 164,
+        "mtime_ns": 1797846333759791225,
+        "sha256": "fef26e35dd2fe80b64a43a7f39cdfe93dcdb7883426ee02c19754f425f52f218",
+        "size_bytes": 8250004
+      },
+      {
+        "episode": 11,
+        "frames": 195,
+        "mtime_ns": 1797846334737751595,
+        "sha256": "f5e3cb6d9c6f8af540c1b438a27a544c18107f58b838cb2619ccc4f2b2368ffc",
+        "size_bytes": 9770869
+      },
+      {
+        "episode": 12,
+        "frames": 232,
+        "mtime_ns": 1797847953777556529,
+        "sha256": "b970af71ad790047085e232e31b642622c0f05902574e93da4d01eba02dc8da8",
+        "size_bytes": 11714520
+      },
+      {
+        "episode": 13,
+        "frames": 168,
+        "mtime_ns": 1797846335527719617,
+        "sha256": "9f19ade18ab5fe01411cf3c07706f3641903128d824a08a8cb05523bac9695e1",
+        "size_bytes": 8455192
+      },
+      {
+        "episode": 14,
+        "frames": 196,
+        "mtime_ns": 1797846336601763069,
+        "sha256": "b4e766bfe50755ae1f5bb09a4e0e30d2046c8b20e669f252aff6c73d8c1711c5",
+        "size_bytes": 9819324
+      },
+      {
+        "episode": 15,
+        "frames": 194,
+        "mtime_ns": 1797846337406643673,
+        "sha256": "726f11ff6684ce7aa7ee7b1412cef5c14abf2593426582e8429eaaf29013e638",
+        "size_bytes": 9748588
+      },
+      {
+        "episode": 16,
+        "frames": 165,
+        "mtime_ns": 1797846338630594292,
+        "sha256": "5b6946b6edebbfb217c76707a1f014c525deff9fa3d987921f0b6bee5310501a",
+        "size_bytes": 8276779
+      },
+      {
+        "episode": 17,
+        "frames": 224,
+        "mtime_ns": 1797846339529558068,
+        "sha256": "b8d568233462f154c83c6caf78394463f7958228aae50c27b7cca3980b6c8d7e",
+        "size_bytes": 11291648
+      },
+      {
+        "episode": 18,
+        "frames": 164,
+        "mtime_ns": 1797846340419642461,
+        "sha256": "954eab69e8d76ef117d8a4bab20ab9f001461acfd71724eb91c92c0951c6f939",
+        "size_bytes": 8260336
+      },
+      {
+        "episode": 19,
+        "frames": 215,
+        "mtime_ns": 1797847994421855897,
+        "sha256": "1c8c4467cb70685a2814e9d21b287b409a2ce1dd6e38c51113c83a09636e4b98",
+        "size_bytes": 10847869
+      },
+      {
+        "episode": 20,
+        "frames": 168,
+        "mtime_ns": 1797846340937501404,
+        "sha256": "d444cd813f9c5a743ec869a2c5f19bd3dda486dc024bbf8bf57239806d769372",
+        "size_bytes": 8447128
+      },
+      {
+        "episode": 21,
+        "frames": 195,
+        "mtime_ns": 1797846341544477011,
+        "sha256": "614aa43fb7b2f1be70a9dc96a23d28a2376d96757fcdd72d1ff4554167c27da1",
+        "size_bytes": 9726019
+      },
+      {
+        "episode": 22,
+        "frames": 192,
+        "mtime_ns": 1797848035680147809,
+        "sha256": "b5e42f8b304f238d77edea072ecafbcf86deab7005683ff2661cb3262c727f37",
+        "size_bytes": 9668608
+      },
+      {
+        "episode": 23,
+        "frames": 241,
+        "mtime_ns": 1797848035998142363,
+        "sha256": "95a64ee2e76eae8fec06c48172ab55fa87a86a06fd9c1f4ffefdb17418310e80",
+        "size_bytes": 12072409
+      },
+      {
+        "episode": 24,
+        "frames": 183,
+        "mtime_ns": 1797846471367623550,
+        "sha256": "90f591615a888ba5651ed20ce84634eb56191365eaa36f7a851c66725ad5338f",
+        "size_bytes": 9181390
+      },
+      {
+        "episode": 25,
+        "frames": 195,
+        "mtime_ns": 1797847953997552728,
+        "sha256": "d873d4686b5a186c2c7087c8ed3f43a97d74cddc73f66ad25640b3feee1ca4cc",
+        "size_bytes": 9795829
+      },
+      {
+        "episode": 26,
+        "frames": 235,
+        "mtime_ns": 1797846459051055147,
+        "sha256": "69acb1e42d480ba3dbf9fbc9dfa46e2087ce98d9261453d535d651c4ae9e9f70",
+        "size_bytes": 11820904
+      },
+      {
+        "episode": 27,
+        "frames": 180,
+        "mtime_ns": 1797846350463120510,
+        "sha256": "856009a03c3f80aab8c567a5f31f437fb11302a732124c7660ce530ca16d8ab8",
+        "size_bytes": 8985064
+      },
+      {
+        "episode": 28,
+        "frames": 165,
+        "mtime_ns": 1797846462833921996,
+        "sha256": "1dabebcfe1281d517ef8adb3a627f4e6a8d4bcf2c338f9f75770aea8fd6a21cb",
+        "size_bytes": 8267704
+      },
+      {
+        "episode": 29,
+        "frames": 163,
+        "mtime_ns": 1797847970181273375,
+        "sha256": "6ef69df25000c4ce605fd2d914978f1c1c352b5f5b3a413d30e052a6f881f65f",
+        "size_bytes": 8182521
+      },
+      {
+        "episode": 30,
+        "frames": 165,
+        "mtime_ns": 1797846358768791798,
+        "sha256": "c6d8329e20e323b6d42acae95d62e86ef7feca1f7e4646180ea96c7620202ba0",
+        "size_bytes": 8243944
+      },
+      {
+        "episode": 31,
+        "frames": 221,
+        "mtime_ns": 1797846479618337522,
+        "sha256": "6734d6667241e8871377e378b0fad82a0fb1e664e9614762d33421346cb9d6b1",
+        "size_bytes": 11098208
+      },
+      {
+        "episode": 32,
+        "frames": 204,
+        "mtime_ns": 1797847929516976292,
+        "sha256": "bf15945fc9463349a88dc70db8233999ddb95241eac530cb4118dd9db34f0543",
+        "size_bytes": 10277584
+      },
+      {
+        "episode": 33,
+        "frames": 183,
+        "mtime_ns": 1797847921281119070,
+        "sha256": "0cb9db5df0fecbfb5dd708c943b77f84e9f62a99c8e5d57106e3af26328c96e6",
+        "size_bytes": 9208474
+      },
+      {
+        "episode": 34,
+        "frames": 241,
+        "mtime_ns": 1797848027133294247,
+        "sha256": "bf7b6e5588a9f27bc126ae1b323963831c698a161533dc1a9cfc2b0056ba3cfa",
+        "size_bytes": 12039633
+      },
+      {
+        "episode": 35,
+        "frames": 213,
+        "mtime_ns": 1797848002660714256,
+        "sha256": "feadeaa48247f799812b353ffc32a402413a7c2004d523255bb34a77b17ffff4",
+        "size_bytes": 10634860
+      },
+      {
+        "episode": 36,
+        "frames": 166,
+        "mtime_ns": 1797848002845711076,
+        "sha256": "4d157ae9ede722d28f0939295453e9640deb6f0004acbfef5e91e1dba64e5287",
+        "size_bytes": 8293974
+      },
+      {
+        "episode": 37,
+        "frames": 229,
+        "mtime_ns": 1797848027395289756,
+        "sha256": "636387a5cf69e627f2985ff54bab406c742fb62e52cefab0ea991575b448b865",
+        "size_bytes": 11485162
+      },
+      {
+        "episode": 38,
+        "frames": 189,
+        "mtime_ns": 1797848044252001067,
+        "sha256": "c834dfee5769bd2bd188af7c1a4f5c6fc98852e211a869d263e7f6f642eb7af2",
+        "size_bytes": 9403258
+      },
+      {
+        "episode": 39,
+        "frames": 164,
+        "mtime_ns": 1797848044472997286,
+        "sha256": "e8c6ae4161d2c4d8d10a01f6a89a1fe5df41d2495091f0c6048dccc7c9fe5402",
+        "size_bytes": 8236720
+      },
+      {
+        "episode": 40,
+        "frames": 210,
+        "mtime_ns": 1797848169694866686,
+        "sha256": "c89fbb398cfc491b97cda1d00ca282acb12fac3da799b8b735027222c6745ac8",
+        "size_bytes": 10487404
+      },
+      {
+        "episode": 41,
+        "frames": 158,
+        "mtime_ns": 1797848201884322525,
+        "sha256": "73c4362d88bb553838c36fb896a10bfec7b2b3d5e25fd4d97bdd6f5953e18c98",
+        "size_bytes": 7939768
+      },
+      {
+        "episode": 42,
+        "frames": 236,
+        "mtime_ns": 1797848251008720963,
+        "sha256": "6895068cca18c7ff3e4cd1e9cc71db69822cc9ebf15853bf89b1fd299ff8d004",
+        "size_bytes": 11853200
+      },
+      {
+        "episode": 43,
+        "frames": 229,
+        "mtime_ns": 1797848234141778506,
+        "sha256": "6c2313c957ad54769d195831b37be0f7d480ee03ace93a002bcf04aaf8c5b4fc",
+        "size_bytes": 11475086
+      },
+      {
+        "episode": 44,
+        "frames": 167,
+        "mtime_ns": 1797848242555636808,
+        "sha256": "a5f50784895b4b84a7b83bb43effed806a810ba528570dec732b72a1acd95cc1",
+        "size_bytes": 8370893
+      },
+      {
+        "episode": 45,
+        "frames": 200,
+        "mtime_ns": 1797848234364774750,
+        "sha256": "6bf0852d7855a66085c7f0ff4e91bb5de0037e301f0e412b3b4ee507f6b7ca29",
+        "size_bytes": 10034184
+      },
+      {
+        "episode": 46,
+        "frames": 163,
+        "mtime_ns": 1797848339789004810,
+        "sha256": "b7c72bce814cd2dc39b025de0d6afe401a72c8d0711eb9729f2201729f2d70bf",
+        "size_bytes": 8114713
+      },
+      {
+        "episode": 47,
+        "frames": 165,
+        "mtime_ns": 1797848242741633676,
+        "sha256": "d68c53832385422d7ba0d2ea355d165b2be9a1dbbd7e8cb3e6606b325cc01eb4",
+        "size_bytes": 8262259
+      },
+      {
+        "episode": 48,
+        "frames": 168,
+        "mtime_ns": 1797848283228952933,
+        "sha256": "dbaa6245b2cb71c4351a62d1ff2a9d58a65b1335bd9b29fe48aa0768b9ab7d0d",
+        "size_bytes": 8434696
+      },
+      {
+        "episode": 49,
+        "frames": 241,
+        "mtime_ns": 1797848291533813516,
+        "sha256": "cd0bcf35a4253a6412129ca4cc172e7fbad311d48cb0d893d1f2897c58eb388f",
+        "size_bytes": 12617792
+      }
+    ],
+    "generated_at_utc": "2026-12-21T10:20:39.700546+00:00",
+    "task": "insert_hole",
+    "terminal_handling": "repeat_last"
+  },
+  "norm_stats": {
+    "actions": {
+      "mean": [
+        0.00010568582062638789,
+        0.015673759408388607,
+        -8.1704210793782e-05,
+        -0.0028561044757546843,
+        -0.00022352005734108587,
+        0.01852173597834648,
+        0.00017068392281163056,
+        0.005727931297979566
+      ],
+      "q01": [
+        -0.007350464165210724,
+        -0.08119507133960724,
+        -0.00768019306473434,
+        -0.14854753017425537,
+        -0.011280788220465184,
+        -0.03829038381576538,
+        -0.006761729717254639,
+        0.00569027429446578
+      ],
+      "q99": [
+        0.008785894196480513,
+        0.11887769907712936,
+        0.005110651254653931,
+        0.15662301659584052,
+        0.010965709239244465,
+        0.10013593435287477,
+        0.007577301263809205,
+        0.00574506213888526
+      ],
+      "std": [
+        0.002821229659608069,
+        0.03501366396295715,
+        0.0024169180020281677,
+        0.05130488873597638,
+        0.003360342203771794,
+        0.02717129705626106,
+        0.002338808505774004,
+        1.3050450968681335e-05
+      ]
+    },
+    "state": {
+      "mean": [
+        -0.0088529605307634,
+        0.3121932827927133,
+        0.002404000482672921,
+        -1.9955244900909153,
+        -0.0034964961194506807,
+        2.3046908856080806,
+        0.7863461718517745,
+        0.005727927327977431
+      ],
+      "q01": [
+        -0.20165170282125472,
+        0.17661969542503356,
+        -0.25757868587970734,
+        -2.2342868852615356,
+        -0.09340286239981652,
+        2.1732375764846803,
+        0.6989694964885712,
+        0.005690265158191324
+      ],
+      "q99": [
+        0.23714040338993073,
+        0.4791539841890335,
+        0.21501547455787556,
+        -1.7643792271614076,
+        0.09673738211393354,
+        2.4661918306350703,
+        0.8555380523204803,
+        0.0057450588792562485
+      ],
+      "std": [
+        0.06928358760006112,
+        0.07520677316827656,
+        0.06976726411378181,
+        0.10169923304592285,
+        0.02915664701671413,
+        0.06185877569478912,
+        0.039869383948376476,
+        1.3050285883829522e-05
+      ]
+    }
+  }
+}

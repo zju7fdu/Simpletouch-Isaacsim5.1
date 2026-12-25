@@ -1,0 +1,16 @@
+--- a/source/isaaclab/isaaclab/sensors/camera/camera.py
++++ b/source/isaaclab/isaaclab/sensors/camera/camera.py
+@@ -615,7 +615,12 @@
+             raise RuntimeError("Camera prim is None. Please call 'sim.play()' first.")
+ 
+         # get the poses from the view
+-        poses, quat = self._view.get_world_poses(env_ids)
++        # SDK5.1 Fabric query reinterprets indices as uint32; avoid int64 view mismatch.
++        if sim_utils.SimulationContext.instance().cfg.use_fabric:
++            poses_all, quat_all = self._view.get_world_poses(usd=False)
++            poses, quat = poses_all[env_ids], quat_all[env_ids]
++        else:
++            poses, quat = self._view.get_world_poses(env_ids)
+         self._data.pos_w[env_ids] = poses
+         self._data.quat_w_world[env_ids] = convert_camera_frame_orientation_convention(
+             quat, origin="opengl", target="world"

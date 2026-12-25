@@ -1,0 +1,3 @@
+8986bb4f423f07f8c7f70d0dbe3526fb2316056c17bae71b1ea975e77a168fc6  assets/tokenizer.model
+f506c1796d0b54a7d2733e05c215d16a90db2c5c3cb77259f80566a0a7487aff  assets/t3_large/trunk.pth
+02cde6e4320090c8ee644ec0ca84f8408e40d0ef08273fd48c75a0118c7f4428  assets/t3_large/encoders/mini.pth

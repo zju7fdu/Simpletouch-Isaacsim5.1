@@ -1,0 +1,78 @@
+action_dim: 32
+action_horizon: 50
+max_token_len: 200
+dtype: bfloat16
+defer_pretrained_weight_init: false
+paligemma_variant: gemma_2b
+action_expert_variant: gemma_300m
+pi05: true
+discrete_state_input: true
+tactile_encoder_path: ''
+tactile_encoder_frozen: true
+tactile_preprocess_profile: s0_isaac51_insert_hole_rgb_v1
+tactile_preprocess_task: insert_hole
+tactile_expert_enabled: true
+tactile_expert_wam_mode: fast
+tactile_expert_init_mode: random
+tactile_expert_idm_condition_noise_prob: 0.5
+tactile_expert_future_prediction_mode: multi_horizon_pooled
+tactile_expert_future_stride: 5
+tactile_expert_future_pool_grid: 6
+tactile_expert_future_normalization: t3_reference_rms
+tactile_expert_future_loss_weight: 0.01
+tactile_expert_tail_supervision_mode: repeat
+tactile_expert_future_attention_backend: sdpa
+training_attention_backend: auto
+tactile_expert_width: 1024
+tactile_expert_depth: 18
+tactile_expert_mlp_dim: 4096
+tactile_expert_num_heads: 8
+tactile_expert_num_kv_heads: 1
+tactile_expert_head_dim: 256
+tactile_expert_future_horizon: 50
+task: insert_hole
+camera_type: head
+normalization: quantile
+norm_stats_path: norm_stats.json
+norm_stats_sha256: b8998d1d2a386e32cd679ff83019c710e63b277b7f79db4b808a209512364519
+tokenizer_sha256: 8986bb4f423f07f8c7f70d0dbe3526fb2316056c17bae71b1ea975e77a168fc6
+env_action_dim: 8
+tactile_preprocess:
+  profile_id: s0_isaac51_insert_hole_rgb_v1
+  task: insert_hole
+  input:
+    field: rgb
+    source_fields:
+    - tactile/left_gsmini/rgb
+    - tactile/right_gsmini/rgb
+    channel_order: RGB
+    range:
+    - 0.0
+    - 1.0
+  geometry:
+    resize_shorter: 256
+    crop: center
+    crop_size:
+    - 224
+    - 224
+    interpolation: bilinear
+    align_corners: false
+    antialias: true
+  normalization:
+    type: per_channel_zscore
+    mean:
+    - 0.4269819736578386
+    - 0.470289684722164
+    - 0.578710154854291
+    std:
+    - 0.08926057814682388
+    - 0.026530861155107707
+    - 0.09797728103903801
+    statistics:
+      source: univtac_isaac51_train_0_39_50_59
+      episodes:
+      - 0
+      - 49
+      sensors: left_right_combined
+      std_estimator: population
+      applied_after_geometry: true
