@@ -8,6 +8,7 @@ import numpy as np
 from audit import WORK, BASE, read, save
 from receipts import digest, outputs, verify
 from factor_data import LABELS
+from schedule import WORLD
 from forecast import score_row
 from evaluate import evaluate
 from report import build, swaps
@@ -53,14 +54,14 @@ def fixture(root, name):
     d.mkdir()
     trained = name != "S0"
     with patch("evaluate.forecast", predictions), patch("evaluate.exchange", predictions):
-        for rank in (3, 2, 1, 0):
+        for rank in reversed(range(WORLD)):
             evaluate(
                 Dummy(),
                 SimpleNamespace(mode=name) if trained else None,
                 name,
                 d,
                 rank,
-                4,
+                WORLD,
                 lambda: None,
             )
     sig = dict(
@@ -71,6 +72,8 @@ def fixture(root, name):
         audit=digest(WORK / "audit.json"),
         base=(BASE / "s0.sha256").read_text().split()[0],
         synthetic=True,
+        world=WORLD,
+        global_batch=8,
     )
     if trained:
         (d / "experts.pt").write_bytes(b"test fixture")
@@ -117,5 +120,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         test(Path(tmp))
     print(
-        "PASS simulated four-rank collection, both reports, ties, one-sided bias, missing/duplicate/corrupt rows"
+        f"PASS simulated {WORLD}-rank collection, both reports, ties, one-sided bias, missing/duplicate/corrupt rows"
     )

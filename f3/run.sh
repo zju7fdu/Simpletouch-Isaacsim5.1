@@ -9,7 +9,9 @@ cd "$F3_ROOT"
 [[ "$app" == "$PWD/f3" && -s manifest.sha256 && -d inputs && -d src ]] || { echo 'Run bash f3/setup.sh in the checkout with inputs first'; exit 2; }
 export F3_ROOT=$PWD
 mode=${1:-audit}
-case $mode in audit|test|probe|signal|check|train|ablation|report) ;; *) echo 'bash f3/run.sh audit|test|probe|signal|check|train|ablation|report';exit 2;; esac
+export ST_GPUS=${ST_GPUS:-4}
+[[ $ST_GPUS == 4 || $ST_GPUS == 8 ]] || { echo 'Set ST_GPUS to 4 or 8 per node';exit 2; }
+case $mode in audit|test|probe|signal|check|train|ablation|report|pair-a|pair-b|control-a|control-b) ;; *) echo 'bash f3/run.sh audit|test|probe|signal|check|train|ablation|report|pair-a|pair-b|control-a|control-b';exit 2;; esac
 exec 9>>job.lock
 flock -n 9 || { echo 'Another F3 job holds this directory';exit 3; }
 mkdir -p logs
@@ -33,21 +35,21 @@ if [[ $mode == test ]];then
     "$py" -Bu "$app/hardware_test.py"
     "$py" -Bu "$app/selftest.py"
     "$py" -Bu "$app/report_test.py"
+    "$py" -Bu "$app/cloud_test.py"
     GLOO_SOCKET_IFNAME=lo "$py" -Bu "$app/resume_test.py"
     exit 0
 fi
 if [[ $mode == signal ]];then exec "$py" -Bu "$app/signal_check.py";fi
 if [[ $mode == probe ]];then exec "$py" -Bu "$app/probe.py";fi
-[[ ${ST_GPUS:-4} == 4 ]] || { echo 'Requires 4 visible H20 or H100 GPUs of the same model';exit 2; }
-if [[ $mode == ablation ]];then
+if [[ $mode == ablation || $mode == control-* ]];then
     [[ -s results/early/complete.json && -s results/late/complete.json && -s results/S0/complete.json ]] || { echo 'Ablation requires both complete paired runs';exit 2; }
 fi
 nvidia-smi --query-gpu=index,name,memory.total,memory.free --format=csv
 "$py" -Bu "$app/hardware.py"
 "$py" -Bu "$app/selftest.py"
-launch=("$py" -Bu -m torch.distributed.run --standalone --nnodes=1 --nproc-per-node=4 --max-restarts=0 "$app/train.py")
+launch=("$py" -Bu -m torch.distributed.run --standalone --nnodes=1 --nproc-per-node="$ST_GPUS" --max-restarts=0 "$app/train.py")
 "${launch[@]}" check
+if [[ $mode != check ]]; then "${launch[@]}" "$mode"; fi
 if [[ $mode == train || $mode == ablation ]]; then
-    "${launch[@]}" "$mode"
     "$py" -Bu "$app/report.py"
 fi

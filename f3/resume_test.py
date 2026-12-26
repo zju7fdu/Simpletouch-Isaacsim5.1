@@ -1,4 +1,4 @@
-"""Exercise the actual train.fit loop with tiny parameters instead of S0, on four CPU ranks."""
+"""Exercise the actual train.fit loop with tiny parameters instead of S0, on four or eight CPU ranks."""
 
 import os
 
@@ -55,7 +55,9 @@ class StopAfterTen(Exception):
 
 def worker(rank, folder):
     torch.set_num_threads(1)
-    dist.init_process_group("gloo", init_method=f"file://{folder}/store", rank=rank, world_size=4)
+    dist.init_process_group(
+        "gloo", init_method=f"file://{folder}/store", rank=rank, world_size=train.WORLD
+    )
     try:
         check_optimizer(rank, "cpu")
         train.RANK = rank
@@ -70,7 +72,33 @@ def worker(rank, folder):
         dry = make()
         eng = train.Engine(dry, train.LR, 1.0)
         eng.check_only = True
-        train.update(p, dry, eng, Synthetic("train"), stats["order"][0], 0, stats)
+        global_step = train.update(p, dry, eng, Synthetic("train"), stats["order"][0], 0, stats)
+        # Compare the production reduction against a single-process full batch.
+        ref = make()
+        parts = [
+            synthetic_loss(p, ref, Synthetic("train")[j], train.SEED + pos, stats)
+            for pos, j in enumerate(stats["order"][0])
+        ]
+        action = sum(x[0] for x in parts if x[0] is not None) / 2
+        future = sum(x[1] for x in parts) / 8
+        # Each microbatch backward rounds its expert gradients to BF16 before
+        # conversion to the FP32 accumulator, exactly as in Engine.accumulate.
+        expected = [torch.zeros_like(v, dtype=torch.float32) for v in ref.values()]
+        for la, lf, _, _ in parts:
+            loss = (0 if la is None else la / 2) + train.AUX * lf / 8
+            for acc, g in zip(
+                expected, torch.autograd.grad(loss, list(ref.values()), allow_unused=True)
+            ):
+                if g is not None:
+                    acc.add_(g.float())
+        assert abs(global_step["action"] - action.item()) < 1e-6
+        assert abs(global_step["future"] - future.item()) < 1e-6
+        for family, grad in zip(("action", "tactile", "head"), expected):
+            assert abs(global_step["diagnostic"][family]["norm"] - grad.abs().item()) < 1e-6, (
+                family,
+                global_step,
+                expected,
+            )
         assert not eng.opt.state and all(
             torch.equal(v, w) for v, w in zip(dry.values(), make().values())
         )
@@ -127,7 +155,7 @@ def worker(rank, folder):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
-        mp.start_processes(worker, args=(folder,), nprocs=4, start_method="spawn")
+        mp.start_processes(worker, args=(folder,), nprocs=train.WORLD, start_method="spawn")
     print(
-        "PASS Gloo 4 ranks: sparse SUM, dry update, 43 steps, stop after 10, exact resume including AdamW state"
+        f"PASS Gloo {train.WORLD} ranks: serial reference, sparse SUM, dry update, 43 steps, stop after 10, exact resume including AdamW state"
     )

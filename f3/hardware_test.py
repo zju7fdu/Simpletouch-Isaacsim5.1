@@ -9,6 +9,9 @@ import hardware as hw
 
 class FourCards(unittest.TestCase):
     def setUp(self):
+        count = patch.object(hw, "WORLD", 4)
+        count.start()
+        self.addCleanup(count.stop)
         self.cards = [
             SimpleNamespace(name="NVIDIA H20", major=9, minor=0, total_memory=96 * hw.GIB)
             for _ in range(4)
@@ -36,6 +39,17 @@ class FourCards(unittest.TestCase):
             self.assertEqual(hw.check_hardware(rank), [cards[rank]])
             self.cuda.set_device.assert_called_once_with(rank)
             self.cuda.mem_get_info.assert_called_once_with(rank)
+
+    def test_eight_visible_gpus(self):
+        self.cards.extend(self.cards[:])
+        self.cuda.device_count.return_value = 8
+        with patch.object(hw, "WORLD", 8):
+            cards = hw.check_hardware()
+            for rank in range(8):
+                self.assertEqual(hw.check_hardware(rank), [cards[rank]])
+            self.cuda.device_count.return_value = 16
+            with self.assertRaisesRegex(RuntimeError, "exactly 8"):
+                hw.check_hardware()
 
     def test_product_variants(self):
         for name, gb in (
@@ -72,7 +86,7 @@ class FourCards(unittest.TestCase):
             hw.check_hardware(4)
         for n in (0, 1, 2, 3, 8):
             self.cuda.device_count.return_value = n
-            with self.assertRaisesRegex(RuntimeError, "exactly four"):
+            with self.assertRaisesRegex(RuntimeError, "exactly 4"):
                 hw.check_hardware()
 
     def test_capabilities(self):

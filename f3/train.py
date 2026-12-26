@@ -1,17 +1,18 @@
-"""One predeclared pass per arm on one four-GPU host. No simulator or Ray launcher."""
+"""One predeclared pass per arm on one four- or eight-GPU host. No simulator or Ray launcher."""
 
 import gc, os, sys, time
 from datetime import timedelta
 import torch
 import torch.distributed as dist
 from audit import WORK, BASE, Factor, order, read, save
-from network import SEED, LR, AUX, MODES, HEADS, ActionCondition, policy, losses
+from network import SEED, LR, AUX, HEADS, ActionCondition, policy, losses
 from engine import Engine, attach, group
 from evaluate import evaluate
 from probe import probe
 from receipts import digest, outputs, verify
 from distributed_test import check_optimizer
-from hardware import WORLD, check_hardware
+from hardware import check_hardware
+from schedule import MAIN, PLANS, WORLD
 
 OUT = WORK / "results"
 RANK = int(os.environ.get("LOCAL_RANK", 0))
@@ -53,7 +54,7 @@ def update(p, head, eng, ds, batch, step, stats):
     logs = torch.zeros(4, device=p._device)
     action_only = getattr(head, "mode", None) == "action_only"
     eng.begin()
-    # RR occurs on rank 0. The other three ranks have no imitation gradient.
+    # RR indices 0 and 4 fall on rank 0 (four GPUs), or ranks 0 and 4 (eight GPUs).
     # Engine fills missing local gradients with zero and SUMs global means.
     for j in range(RANK, 8, WORLD):
         s = ds[batch[j]]
@@ -109,10 +110,17 @@ def fit(p, head, params, stats, folder, sig):
         raise RuntimeError("Missing checkpoint for prior run; refusing to restart")
     sync()
     for i in range(len(history), STEPS):
+        step_start = time.monotonic()
         row = update(p, head, eng, ds, plan[i], i, stats)
         history.append(row)
         if not RANK:
-            print(sig["method"], row, flush=True)
+            print(
+                sig["method"],
+                row,
+                "update_seconds",
+                round(time.monotonic() - step_start, 3),
+                flush=True,
+            )
         if i + 1 in (1, 10, 20, 30, 40, 43):
             if not RANK:
                 # Switch the hash + checkpoint pointer atomically. Keep the previous
@@ -230,14 +238,14 @@ def run_arm(p, stats, mode, initial):
 
 
 def main():
-    assert __debug__ and sys.argv[1] in ("check", "train", "ablation")
+    assert __debug__ and sys.argv[1] in ("check", *PLANS)
     assert int(os.environ["WORLD_SIZE"]) == WORLD and int(os.environ["RANK"]) == RANK
     card = check_hardware(RANK)[0]
     dist.init_process_group("nccl", timeout=timedelta(minutes=45))
     try:
         probe_sum = torch.tensor([RANK + 1], device=f"cuda:{RANK}")
         dist.all_reduce(probe_sum)
-        assert probe_sum.item() == 10
+        assert probe_sum.item() == WORLD * (WORLD + 1) // 2
         check_optimizer(RANK, f"cuda:{RANK}")
         stats = read(WORK / "audit.json")
         p = policy(f"cuda:{RANK}")
@@ -260,7 +268,7 @@ def main():
             sync()
             if not RANK:
                 print(
-                    f"PASS 4 x {card['name']}, NCCL, S0, all suffixes, full batch gradients, zero updates"
+                    f"PASS {WORLD} x {card['name']}, NCCL, S0, all suffixes, full batch gradients, zero updates"
                 )
             return
         assert read(WORK / f"check{RANK}.json")["signature"] == signed("check")
@@ -269,8 +277,12 @@ def main():
             for k, x in p._model.named_parameters()
             if group(k) != "frozen"
         }
-        modes = HEADS if sys.argv[1] == "ablation" else MODES
-        for mode in ("S0", *modes):
+        if sys.argv[1].startswith("control-") or sys.argv[1] == "ablation":
+            if not RANK:
+                for mode in MAIN:
+                    verify(OUT / mode, signed(mode))
+            sync()
+        for mode in PLANS[sys.argv[1]]:
             with torch.no_grad():
                 for k, x in p._model.named_parameters():
                     if k in initial:
