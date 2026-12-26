@@ -50,6 +50,7 @@ class Engine:
     def __init__(self, params, lr, clip):
         self.params = params
         self.clip = clip
+        self.check_only = False
         self.master = {
             k: torch.nn.Parameter(v.detach().to(dtype=torch.float32, copy=True))
             for k, v in params.items()
@@ -80,7 +81,7 @@ class Engine:
             x.copy_(self.master[k])
 
     @torch.no_grad()
-    def finish(self, logs, audit=False):
+    def finish(self, logs, audit=False, action_only=False):
         # Global denominators are already in the scalar losses. SUM, never divide by world.
         seen = torch.tensor(
             [v.grad is not None for v in self.master.values()],
@@ -107,12 +108,16 @@ class Engine:
                 diag[g] = dict(
                     norm=norms.norm().item(), nonzero=int((norms > 0).sum()), tensors=len(norms)
                 )
-                assert diag[g]["norm"] > 0
+                if action_only and g == "head":
+                    assert diag[g]["norm"] == 0
+                else:
+                    assert diag[g]["norm"] > 0
         norm = torch.nn.utils.clip_grad_norm_(
             list(self.master.values()), self.clip, error_if_nonfinite=True
         )
-        self.opt.step()
-        self.publish()
+        if not self.check_only:
+            self.opt.step()
+            self.publish()
         self.begin()
         return float(norm), diag
 

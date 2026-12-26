@@ -15,6 +15,7 @@ SEED = 19122026
 LR = 1e-5
 AUX = 0.01
 MODES = ("late", "early")
+HEADS = (*MODES, "time", "action_only")
 
 
 def policy(device):
@@ -46,9 +47,9 @@ class ActionCondition(nn.Module):
 
     def __init__(self, mode):
         super().__init__()
-        assert mode in MODES
+        assert mode in HEADS
         self.mode = mode
-        if mode == "early":
+        if mode != "late":
             self.net = nn.Sequential(nn.Linear(9, 281), nn.SiLU(), nn.Linear(281, 1024))
         else:
             self.net = nn.Sequential(nn.Linear(401, 64), nn.SiLU(), nn.Linear(64, 4096))
@@ -60,7 +61,9 @@ class ActionCondition(nn.Module):
         b, h, d = cmd.shape
         assert h in (5, 10) and d == 8
         step = torch.arange(1, h + 1, device=cmd.device)
-        if self.mode == "early":
+        if self.mode != "late":
+            if self.mode in ("time", "action_only"):
+                cmd = torch.zeros_like(cmd)
             t = (step.float() / 50)[None, :, None].expand(b, -1, -1)
             return self.net(torch.cat([cmd, t], -1))
         # Each horizon uses exactly the first 5*k commands; the tail is zero.
@@ -103,7 +106,7 @@ def future_suffix(m, head, context, cache, xt, tau, cmd):
     """Only this suffix consumes actual commands. Its K/V never reaches the action head."""
     h = cmd.shape[1]
     assert xt.shape == (cmd.shape[0], h // 5, 2, 37, 1024)
-    early = head.mode == "early"
+    early = head.mode != "late"
     mask, pos = layout(context, h, early)
     v = m._embed_tactile_expert_future_tokens(xt.to(m.embed_dtype))
     c = head(cmd)
@@ -126,57 +129,72 @@ def future_suffix(m, head, context, cache, xt, tau, cmd):
     return vel
 
 
-def inputs(p, sample):
+def observation(p, raw):
+    # This path receives no trajectory fields, including at training time.
+    key = "observation/head_rgb"
+    x = p._transform(
+        {**raw, key: st.apply_head_image_mode(raw[key], task="insert_hole", mode="sensor")}
+    )
+    assert "actions" not in x
+    obs = st.collate_univtac_observations([x])
+    return model.preprocess_observation(st._move_observation(obs, p._device), train=False)
+
+
+def labels(p, sample):
     raw = sample["observation"]
     valid = sample["command_valid"]
     y = sample["executed"].copy()
     y[~valid] = raw["observation/state"]
-    key = "observation/head_rgb"
-    x = p._transform(
-        {
-            **raw,
-            key: st.apply_head_image_mode(raw[key], task="insert_hole", mode="sensor"),
-            "actions": y,
-        }
-    )
-    a = x.pop("actions")
+    a = p._transform({**raw, "actions": y})["actions"]
     assert a.shape == (50, 32) and np.isfinite(a).all()
     np.testing.assert_allclose(
         p._transform.unnormalize_actions(a.copy(), raw["observation/state"]), y, atol=2e-6, rtol=0
     )
     a[~valid] = 0
-    obs = st.collate_univtac_observations([x])
-    obs = model.preprocess_observation(st._move_observation(obs, p._device), train=False)
-    return obs, torch.as_tensor(a[None], device=p._device, dtype=torch.float32)
+    return torch.as_tensor(a[None], device=p._device, dtype=torch.float32)
 
 
 def draw_time(rng, device, dtype=torch.float32):
     return torch.tensor([rng.beta(1.5, 1) * 0.999 + 0.001], device=device, dtype=dtype)
 
 
-def encode(p, sample):
+def encode(p, raw):
     m = p._model
     with torch.no_grad():
-        obs, a = inputs(p, sample)
+        obs = observation(p, raw)
         z = m.encode_policy_tactile(obs)
         _, mask, pk = m.build_prefix_cache(obs)
     cm, ck = m.build_tactile_expert_cache(obs, z, mask, pk)
-    return obs, a, cm, ck
+    return obs, z, cm, ck
+
+
+@torch.no_grad()
+def true_latents(m, sample, h, dev):
+    n = h // 5
+    assert sample["future_valid"][:n].all()
+    # Match Observation.from_dict: normalize uint8 on the CPU, then use
+    # the native left/right ordered stack. A strided GPU conversion can
+    # change BF16 T3 outputs even on a copy of the current frame.
+    rgb = torch.from_numpy(sample["future_rgb"][:n]).float() / 255.0 * 2.0 - 1.0
+    # Keep the native single-frame batch shape for each horizon.
+    tokens = []
+    for frame in rgb.split(1):
+        images = m._stack_tactile_images(
+            {
+                key: frame[:, i].contiguous().to(dev)
+                for i, key in enumerate(("left_gsmini_rgb", "right_gsmini_rgb"))
+            }
+        )
+        tokens.append(m.tactile_encoder(images, return_all_tokens=True))
+    tok = torch.cat(tokens)
+    pooled = pool_t3_spatial_tokens(tok, pool_grid=6)
+    return m.normalize_tactile_expert_future(pooled.float())[None]
 
 
 @torch.no_grad()
 def target(m, sample, h, dev, rng, g):
     n = h // 5
-    assert sample["future_valid"][:n].all()
-    images = (
-        torch.as_tensor(sample["future_rgb"][:n], device=dev).float().permute(0, 1, 4, 2, 3)
-        / 255.0
-        * 2.0
-        - 1.0
-    )
-    tok = m.tactile_encoder(images, return_all_tokens=True)
-    pooled = pool_t3_spatial_tokens(tok, pool_grid=6)
-    future = m.normalize_tactile_expert_future(pooled.float())[None]
+    future = true_latents(m, sample, h, dev)
     eps = torch.randn((1, 10, 2, 37, 1024), device=dev, generator=g)[:, :n]
     tau = draw_time(rng, dev)
     return (1 - tau) * future + tau * eps, tau, eps - future
@@ -197,11 +215,12 @@ def losses(p, head, sample, nonce, stats):
     dev = p._device
     rng = np.random.default_rng(nonce)
     g = torch.Generator(device=dev).manual_seed(nonce)
-    obs, y, cm, ck = encode(p, sample)
+    obs, _, cm, ck = encode(p, sample["observation"])
     h = int(sample["command_valid"].sum())
     la = arm = jaw = None
     if sample["imitation_mask"].any():
         assert np.array_equal(sample["imitation_mask"], sample["command_valid"])
+        y = labels(p, sample)
         eps = torch.randn(y.shape, device=dev, dtype=m.embed_dtype, generator=g)
         tau = draw_time(rng, dev, m.embed_dtype)
         y = y.to(m.embed_dtype)

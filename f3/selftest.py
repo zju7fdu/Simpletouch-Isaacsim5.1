@@ -1,6 +1,8 @@
 """Fast CPU tests of causal reachability, command truncation and the paired design."""
 
 import unittest
+from unittest.mock import patch
+from forecast import generate
 import numpy as np
 import torch
 from audit import Factor, WORK, read, condition
@@ -43,6 +45,33 @@ class Protocol(unittest.TestCase):
                     self.assertTrue(
                         torch.equal(a[:k, :k], torch.ones(k, k, dtype=torch.bool).tril())
                     )
+
+    def test_generator(self):
+        # Analytic straight flow verifies the sign, schedule, common start and endpoint.
+        eps = torch.randn(1, 2, 2, 37, 1024)
+        original = eps.clone()
+        goal = torch.randn_like(eps)
+        times = []
+
+        def velocity(m, head, context, cache, x, t, c):
+            times.append(t.item())
+            return original - goal
+
+        with patch("forecast.future_suffix", velocity):
+            y = generate(None, None, None, None, None, eps)
+        np.testing.assert_allclose(times, np.arange(10, 0, -1) / 10, atol=1e-7)
+        torch.testing.assert_close(y, goal, rtol=0, atol=4e-6)
+        self.assertTrue(torch.equal(original, eps))
+
+    def test_neutral_head(self):
+        u = torch.randn(1, 10, 8)
+        for mode in ("time", "action_only"):
+            torch.manual_seed(1218)
+            head = ActionCondition(mode)
+            torch.manual_seed(1218)
+            early = ActionCondition("early")
+            self.assertTrue(torch.equal(head(u), early(torch.zeros_like(u))))
+            self.assertTrue(torch.equal(head(u), head(-u)))
 
     def test_prefix(self):
         torch.manual_seed(1218)

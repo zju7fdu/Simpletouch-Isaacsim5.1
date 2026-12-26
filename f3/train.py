@@ -1,14 +1,15 @@
 """One predeclared pass per arm on one four-GPU host. No simulator or Ray launcher."""
 
-import gc, os, sys, time, hashlib
+import gc, os, sys, time
 from datetime import timedelta
 import torch
 import torch.distributed as dist
 from audit import WORK, BASE, Factor, order, read, save
-from network import SEED, LR, AUX, MODES, ActionCondition, policy, losses
+from network import SEED, LR, AUX, MODES, HEADS, ActionCondition, policy, losses
 from engine import Engine, attach, group
 from evaluate import evaluate
 from probe import probe
+from receipts import digest, outputs, verify
 from distributed_test import check_optimizer
 
 OUT = WORK / "results"
@@ -19,11 +20,6 @@ STEPS = 43
 
 def sync():
     dist.barrier()
-
-
-def digest(path):
-    with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def persist(path, obj):
@@ -37,9 +33,9 @@ def signed(mode):
         method=mode,
         seed=SEED,
         lr=LR,
-        steps=STEPS,
+        steps=STEPS if mode in HEADS else 0,
         global_batch=8,
-        aux=AUX,
+        aux=0.0 if mode == "action_only" else AUX,
         clip=1.0,
         world=WORLD,
         data=digest(WORK / "manifest.sha256"),
@@ -55,6 +51,7 @@ def signed(mode):
 def update(p, head, eng, ds, batch, step, stats):
     assert [ds.rows[k]["seg"] for k in batch] == ["RR", "RF", "FR", "FF"] * 2
     logs = torch.zeros(4, device=p._device)
+    action_only = getattr(head, "mode", None) == "action_only"
     eng.begin()
     # RR occurs on rank 0. The other three ranks have no imitation gradient.
     # Engine fills missing local gradients with zero and SUMs global means.
@@ -62,7 +59,8 @@ def update(p, head, eng, ds, batch, step, stats):
         s = ds[batch[j]]
         la, lf, arm, jaw = losses(p, head, s, SEED + 8 * step + j, stats)
         assert (la is not None) == (j % 4 == 0)
-        value = AUX * lf / 8
+        # A zero coefficient keeps the same graph and distributed parameter order.
+        value = (0.0 if action_only else AUX) * lf / 8
         logs[1] += lf.detach() / 8
         if la is not None:
             value = la / 2 + value
@@ -70,7 +68,7 @@ def update(p, head, eng, ds, batch, step, stats):
             logs[2] += arm.detach() / 2
             logs[3] += jaw.detach() / 2
         eng.accumulate(value)
-    norm, diag = eng.finish(logs, audit=step == 0)
+    norm, diag = eng.finish(logs, audit=step == 0, action_only=action_only)
     a, f, b, c = logs.tolist()
     assert abs(a - (7 * b + stats["jaw_weight"] * c) / 8) < 1e-5 * max(1.0, a)
     return dict(step=step + 1, action=a, future=f, arm=b, jaw=c, norm=norm, diagnostic=diag)
@@ -81,20 +79,33 @@ def fit(p, head, params, stats, folder, sig):
     ds = Factor("train")
     plan = order(ds)
     assert plan == stats["order"] and len(plan) == STEPS
-    cp = folder / "resume.pt"
+    checkpoints = [folder / f"resume-{i}.pt" for i in range(2)]
+    cp = None
     progress = folder / "progress.json"
     history = []
-    if cp.exists():
+    if progress.exists():
+        pointer = read(progress)
+        assert pointer["signature"] == sig
+        cp = folder / pointer["checkpoint"]
+        assert cp in checkpoints
+        if not RANK:
+            assert digest(cp) == pointer["sha256"], "Checkpoint digest mismatch"
+        sync()
         state = torch.load(cp, map_location="cpu", weights_only=True, mmap=True)
         assert state["signature"] == sig
         history = state["history"]
+        assert pointer["history"] == history
         assert [r["step"] for r in history] == list(range(1, len(history) + 1))
         assert 0 < len(history) <= STEPS
         assert len(state["optimizer"]["state"]) == len(params)
         assert all(int(v["step"]) == len(history) for v in state["optimizer"]["state"].values())
         eng.restore(state)
         del state
-    elif progress.exists() or (folder / "fit.json").exists() or (folder / "experts.pt").exists():
+    elif (
+        any(path.exists() for path in checkpoints)
+        or (folder / "fit.json").exists()
+        or (folder / "experts.pt").exists()
+    ):
         raise RuntimeError("Missing checkpoint for prior run; refusing to restart")
     sync()
     for i in range(len(history), STEPS):
@@ -104,8 +115,17 @@ def fit(p, head, params, stats, folder, sig):
             print(sig["method"], row, flush=True)
         if i + 1 in (1, 10, 20, 30, 40, 43):
             if not RANK:
+                # Switch the hash + checkpoint pointer atomically. Keep the previous
+                # verified slot until this write has been committed.
+                previous = cp
+                cp = checkpoints[int(previous == checkpoints[0])]
                 persist(cp, dict(signature=sig, history=history, **eng.state()))
-                save(progress, dict(signature=sig, history=history))
+                save(
+                    progress,
+                    dict(signature=sig, history=history, checkpoint=cp.name, sha256=digest(cp)),
+                )
+                if previous is not None:
+                    previous.unlink()
             sync()
     if not RANK:
         save(folder / "fit.json", dict(signature=sig, history=history))
@@ -118,7 +138,7 @@ def load_candidate(p, path, expected=None, verify=False):
     """Load the trained experts on top of S0. The auxiliary head is offline only."""
     state = torch.load(path, weights_only=True, mmap=True, map_location="cpu")
     sig = state["signature"]
-    assert sig["method"] in MODES and sig["base"] == (BASE / "s0.sha256").read_text().split()[0]
+    assert sig["method"] in HEADS and sig["base"] == (BASE / "s0.sha256").read_text().split()[0]
     if expected is not None:
         assert sig == expected
     if verify:
@@ -138,7 +158,19 @@ def load_candidate(p, path, expected=None, verify=False):
     return head
 
 
-def run_arm(p, stats, mode):
+@torch.no_grad()
+def changed_weights(weights, initial):
+    # FP32 master updates can disappear when published to the BF16 model.
+    report = {}
+    for k, v in initial.items():
+        a = weights[k]
+        entry = report.setdefault(group(k), dict(changed=0, total=0))
+        entry["changed"] += int(torch.count_nonzero(a != v))
+        entry["total"] += v.numel()
+    return report
+
+
+def run_arm(p, stats, mode, initial):
     folder = OUT / mode
     sig = signed(mode)
     folder.mkdir(parents=True, exist_ok=True)
@@ -147,16 +179,15 @@ def run_arm(p, stats, mode):
         receipt = read(done)
         assert receipt["signature"] == sig
         if not RANK:
-            for name, v in receipt["files"].items():
-                assert digest(folder / name) == v
+            verify(folder, sig)
             print("Verified completed group", mode, flush=True)
         sync()
         return
     torch.cuda.reset_peak_memory_stats()
     start = time.monotonic()
     head = None
-    files = ["final_actions.npy", "final_dev.json"]
-    if mode in MODES:
+    files = outputs(mode)
+    if mode in HEADS:
         torch.manual_seed(1218)
         head, params = attach(p, ActionCondition(mode))
         frozen = {k: x._version for k, x in p._model.named_parameters() if not x.requires_grad}
@@ -166,13 +197,21 @@ def run_arm(p, stats, mode):
         }
         name = folder / "experts.pt"
         if not RANK:
-            persist(
-                name, dict(signature=sig, weights={k: v.detach().cpu() for k, v in params.items()})
-            )
+            weights = {k: v.detach().cpu() for k, v in params.items()}
+            if mode == "action_only":
+                torch.manual_seed(1218)
+                ref = ActionCondition(mode)
+                assert all(torch.equal(weights["head." + k], x) for k, x in ref.named_parameters())
+                assert torch.equal(
+                    weights["tactile_expert_out_proj.weight"],
+                    initial["tactile_expert_out_proj.weight"],
+                )
+            save(folder / "changes.json", changed_weights(weights, initial))
+            persist(name, dict(signature=sig, weights=weights))
+            del weights
         sync()
         # All ranks compare with rank zero's serialized endpoint before scoring.
         load_candidate(p, name, sig, verify=(head, params))
-        files += ["experts.pt", "fit.json", "swaps.json"]
     evaluate(p, head, stats, folder, RANK, WORLD, sync)
     peak = torch.tensor(
         [torch.cuda.max_memory_allocated(), torch.cuda.max_memory_reserved()], device=p._device
@@ -191,7 +230,7 @@ def run_arm(p, stats, mode):
 
 
 def main():
-    assert __debug__ and sys.argv[1] in ("check", "train")
+    assert __debug__ and sys.argv[1] in ("check", "train", "ablation")
     assert int(os.environ["WORLD_SIZE"]) == WORLD and int(os.environ["RANK"]) == RANK
     assert torch.cuda.device_count() == 4
     torch.cuda.set_device(RANK)
@@ -207,10 +246,21 @@ def main():
         p = policy(f"cuda:{RANK}")
         if sys.argv[1] == "check":
             result = probe(p, stats)
+            # Exercise real sparse gradients, distributed SUM, BF16 -> FP32
+            # masters and clipping. Do not call AdamW.step on model parameters.
+            versions = [x._version for x in p._model.parameters()]
+            torch.manual_seed(1218)
+            head, params = attach(p, ActionCondition("early"))
+            ds = Factor("train")
+            eng = Engine(params, LR, 1.0)
+            eng.check_only = True
+            result["global_batch"] = update(p, head, eng, ds, order(ds)[0], 0, stats)
+            assert not eng.opt.state and versions == [x._version for x in p._model.parameters()]
+            result["peak_allocated"] = torch.cuda.max_memory_allocated()
             save(WORK / f"check{RANK}.json", dict(**result, signature=signed("check")))
             sync()
             if not RANK:
-                print("PASS four GPUs: NCCL, S0, both suffixes, gradients, zero updates")
+                print("PASS four GPUs: NCCL, S0, all suffixes, full batch gradients, zero updates")
             return
         assert read(WORK / f"check{RANK}.json")["signature"] == signed("check")
         initial = {
@@ -218,13 +268,14 @@ def main():
             for k, x in p._model.named_parameters()
             if group(k) != "frozen"
         }
-        for mode in ("S0", *MODES):
+        modes = HEADS if sys.argv[1] == "ablation" else MODES
+        for mode in ("S0", *modes):
             with torch.no_grad():
                 for k, x in p._model.named_parameters():
                     if k in initial:
                         x.copy_(initial[k])
             p._model.requires_grad_(False)
-            run_arm(p, stats, mode)
+            run_arm(p, stats, mode, initial)
             gc.collect()
             torch.cuda.empty_cache()
     finally:

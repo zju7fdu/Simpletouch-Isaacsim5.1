@@ -2,6 +2,8 @@
 
 from audit import BASE, WORK, read, save
 from joint_data import HoleDataset
+from receipts import verify
+from outcomes import validate_grid, generated, j1, checks
 import csv
 import numpy as np
 
@@ -74,7 +76,7 @@ def actions(paths):
                 row[name + "_rest"] = float(abs(e[3:, :7]).mean())
             else:
                 row[name + "_first3"] = row[name + "_rest"] = None
-        for ref in ("S0", "late"):
+        for ref in sorted(set(paths) - {"early"}):
             for f in FIELDS:
                 row["vs_" + ref + "_" + f] = row["early_" + f] - row[ref + "_" + f]
         rows.append(row)
@@ -88,7 +90,7 @@ def actions(paths):
     stats = {}
     for g, rs in groups.items():
         tab = stats[g] = dict(n=len(rs), roots=len({r["id"] for r in rs}))
-        for name in KEYS:
+        for name in paths:
             tab[name] = {f: float(np.mean([r[name + "_" + f] for r in rs])) for f in FIELDS}
             tab[name]["jump_p95"] = float(np.quantile([r[name + "_jump"] for r in rs], 0.95))
             tab[name]["first_joint_mae"] = np.mean(
@@ -103,6 +105,7 @@ def actions(paths):
 
 
 def swaps(rows):
+    validate_grid(rows)
     cells = {(r["key"], r["span"], r["src"]): r for r in rows}
     assert len(rows) == len(cells) == 172
     table, details = {}, []
@@ -169,7 +172,15 @@ def compare_swap(before, after):
 
 
 def build(root):
-    stats, rows, _ = actions({k: (root / k, "final") for k in KEYS})
+    names = (*KEYS, "time") if (root / "time/complete.json").exists() else KEYS
+    with_future = names
+    if (root / "action_only/complete.json").exists():
+        assert "time" in names
+        names = (*names, "action_only")
+    common = verify(root / "S0")
+    for name in names[1:]:
+        assert verify(root / name) == common
+    stats, rows, z = actions({k: (root / k, "final") for k in names})
     assert [v["n"] for v in stats.values()] == [152, 60, 12, 118, 34]
     assert stats["all"]["roots"] == 12
     prior, old = swaps(read(root / "late/swaps.json"))
@@ -178,8 +189,29 @@ def build(root):
     save_table(root / "windows.csv", rows)
     save_table(root / "edges.csv", new)
     guards = stats["all"]["continuity"]
+    endpoint = {}
+    for name in with_future[1:]:
+        raw = read(root / name / "swaps.json")
+        endpoint[name], _ = swaps([r["endpoint"] for r in raw])
+    gen, edges = generated(root, with_future, paired, swaps)
+    joint, detail = j1(rows, z, paired)
+    save_table(root / "generated_edges.csv", edges)
+    save_table(root / "yaw.csv", detail)
+    decision = checks(stats, gen, joint, guards, "time" in names)
+    decision["recovery_arm_vs_action_only"] = (
+        stats["recovery"]["paired"]["vs_action_only_arm"]["root_mean"] < 0
+        if "action_only" in names
+        else None
+    )
+    if "time" in names:
+        assert all(v["tie"] == v["n"] for v in gen["scores"]["time"].values())
     result = dict(
+        published_changes={name: read(root / name / "changes.json") for name in names[1:]},
         actions=stats,
+        endpoint_denoising=endpoint,
+        forecast=gen,
+        J1_yaw=joint,
+        directional_checks=decision,
         late=prior,
         early=after,
         paired=paired_edges,
@@ -191,12 +223,12 @@ def build(root):
     lines = [
         "# F3 · S0 配对先导",
         "",
-        "每组仅评第 43 步，固定 12 个开发初态。七臂与首跳单位为 mrad，单指为 mm。",
+        "S0 不更新，各训练组仅评第 43 步，固定 12 个开发初态。七臂与首跳单位为 mrad，单指为 mm。",
         "",
         "|模型|首跳均值|首跳 P95|首条误差|七臂 MAE|恢复 MAE|晚期 MAE|单指 MAE|",
         "|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
-    for k in KEYS:
+    for k in names:
         a = stats["all"][k]
         vals = [a[f] for f in GUARDS] + [
             a["arm"],
@@ -208,6 +240,10 @@ def build(root):
     lines += [
         "",
         "三项连续性均未劣于 S0" if all(guards.values()) else "未同时保留 S0 三项连续性，停止扩训。",
+        "",
+        "## 历史去噪口径",
+        "",
+        "下表的 10 步窗口对第 5、10 步一起计分，输入中包含加噪的真实未来特征。",
         "",
         "|交换|晚期双向正确|早期双向正确|平均交换损失差（晚→早）|按初态等权双向正确率差，百分点 [95% 区间]|",
         "|---|---:|---:|---:|---:|",
@@ -224,6 +260,62 @@ def build(root):
         "主检验为固定夹爪交换七臂，反向对照固定七臂交换夹爪。交换损失减真实损失在两个方向均为正才算双向正确。区间为按初态分组的描述性 bootstrap。",
         "",
         "S0 无动作条件头，不参与交换计分。单种子离线开发结果，不能证明闭环恢复改善。未启动扩训、盲测或仿真。",
+    ]
+    lines += [
+        "",
+        "## 单时刻去噪与纯噪声生成",
+        "",
+        "纯噪声每个分叉共用初值，固定 10 步 Euler。early_init 为 S0 加未训练的 early 头。误差是归一化 T3 特征 MSE，按初态等权。",
+        "",
+        "|模型|时距|单时刻去噪七臂双向正确|纯生成七臂双向正确|纯生成夹爪双向正确|生成 MSE|保持当前 MSE|",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for name, scores in gen["scores"].items():
+        for h in (5, 10):
+            a, b = scores[f"arm_{h}"], scores[f"jaw_{h}"]
+            e = endpoint.get(name, {}).get(f"arm_{h}")
+            fm = f"{e['both']}/{e['n']}" if e else "—"
+            l = gen["loss"][str(h)][name]
+            lines.append(
+                f"|{name}|{h}|{fm}|{a['both']}/{a['n']}|{b['both']}/{b['n']}|{l['real']['root_mean']:.6g}|{l['persistence']['root_mean']:.6g}|"
+            )
+    lines += [
+        "",
+        "## 关键配对差值",
+        "",
+        "均为 early 减参照，双向正确率越高越好，其余误差越低越好。括号为按初态重采样的 95% 描述区间。",
+        "",
+    ]
+
+    def show(label, item, scale=1):
+        v, lo, hi = [x * scale for x in (item["root_mean"], *item["ci95"])]
+        lines.append(f"- {label}，{v:+.5g} [{lo:+.5g}, {hi:+.5g}]，{item['roots']} 个初态")
+
+    for ref in ("late", "early_init"):
+        show(
+            f"纯生成第 10 步七臂双向正确率相对 {ref} 的变化（百分点）",
+            gen["comparisons"]["arm_10"]["vs_" + ref + "_both"],
+            100,
+        )
+    for ref in ("late", "early_init", "persistence"):
+        show(f"第 10 步特征误差相对 {ref} 的变化", gen["loss"]["10"]["vs_" + ref])
+    for ref in names:
+        if ref != "early":
+            show(
+                f"恢复窗口七臂 MAE 相对 {ref} 的变化（mrad）",
+                stats["recovery"]["paired"]["vs_" + ref + "_arm"],
+            )
+            show(
+                f"13 个偏航分叉的第 10 步 J1 目标误差相对 {ref} 的变化（mrad）",
+                joint["10"]["vs_" + ref + "_error"],
+            )
+    lines += ["", "## 判断边界", ""]
+    for label, passed in decision.items():
+        state = "未执行" if passed is None else ("方向支持" if passed else "未同时满足")
+        lines.append(f"- {label} — {state}")
+    lines += [
+        "",
+        "双向辨别、特征预测、纠偏动作和首跳保护需分开解读。区间含零时保留不确定性。未经 time 训练对照，无法分离命令信息与额外 token 的作用。以上均不足以证明闭环持续插入。",
     ]
     text = "\n".join(lines) + "\n"
     (root / "REPORT.md").write_text(text)

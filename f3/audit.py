@@ -4,6 +4,7 @@ import hashlib, json, zipfile
 import numpy as np
 from factor_data import BASE, ROOT, Factor, order, read, sha
 from joint_data import HoleDataset
+from lineage import lineage
 
 WORK = BASE.parent
 CKPT = BASE / "global_step_20000"
@@ -99,6 +100,7 @@ def audit():
     jaw_mse = jaw_balance()
     assert np.isfinite(jaw_mse) and jaw_mse > 0
     stats = dict(
+        lineage={s: lineage(ds, s, manifest) for s, ds in (("train", train), ("dev", dev))},
         jaw_mse=jaw_mse,
         q01=s["q01"],
         q99=s["q99"],

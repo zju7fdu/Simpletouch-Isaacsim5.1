@@ -32,3 +32,8 @@ wandb/
 /audit.json
 /probe.json
 /check[0-9].json
+/src/
+/logs/
+/environment.txt
+/.manifest.*
+/signal.json

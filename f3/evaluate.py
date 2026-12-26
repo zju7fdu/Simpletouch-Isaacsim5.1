@@ -4,7 +4,8 @@ import torch
 import numpy as np
 from factor_data import Factor, LABELS
 from audit import queries, save, read
-from network import cmd_tensor, encode, flow_loss, future_suffix, target
+from forecast import forecast, score_row
+from network import ActionCondition, cmd_tensor, encode, flow_loss, future_suffix, target
 
 
 @torch.no_grad()
@@ -36,7 +37,7 @@ def exchange(p, head, ds, i, stats):
     g = ds.four(i)
     r = ds.forks[i]
     # Every cell shares the exact observation, confirmed by Factor.four.
-    _, _, cm, ck = encode(p, g["RR"])
+    _, _, cm, ck = encode(p, g["RR"]["observation"])
     dev = p._device
     for h in range(5, r["h"] + 1, 5):
         commands = {k: cmd_tensor(g[k], stats, h, dev) for k in LABELS}
@@ -50,28 +51,17 @@ def exchange(p, head, ds, i, stats):
                 np.random.default_rng(seed),
                 torch.Generator(device=dev).manual_seed(seed),
             )
-            z = {}
+            z, endpoint = {}, {}
             for k, c in commands.items():
                 v = future_suffix(p._model, head, cm, ck, xt, tau, c)
                 z[k] = flow_loss(p._model, v, y).item()
-            arm = ("F" if src[0] == "R" else "R") + src[1]
-            jaw = src[0] + ("F" if src[1] == "R" else "R")
-            yield dict(
-                id=r["root"],
-                key=r["key"],
-                phase=r["phase"],
-                span=h,
-                src=src,
-                real=z[src],
-                arm_swap=z[arm],
-                jaw_swap=z[jaw],
-                arm_gap=z[arm] - z[src],
-                jaw_gap=z[jaw] - z[src],
-                **z,
-            )
+                endpoint[k] = flow_loss(p._model, v[:, -1:], y[:, -1:]).item()
+            yield {**score_row(r, h, src, z), "endpoint": score_row(r, h, src, endpoint)}
 
 
 def evaluate(p, head, stats, out, rank, world, sync):
+    predict_touch = getattr(head, "mode", None) != "action_only"
+    trained = head is not None and predict_touch
     ds = Factor("dev")
     rows = list(queries(ds.original))
     assert len(rows) == 152
@@ -79,11 +69,21 @@ def evaluate(p, head, stats, out, rank, world, sync):
     results = [predict(p, ds.original, i) for i in subset]
     np.save(out / f"actions_{rank}.npy", np.stack([a for _, a in results]))
     save(out / f"windows_{rank}.json", [r for r, _ in results])
-    if head is not None:
+    if trained:
         swap = [
             r for i in range(rank, len(ds.forks), world) for r in exchange(p, head, ds, i, stats)
         ]
         save(out / f"swap_{rank}.json", swap)
+    # S0's deployment policy has no command head. Its extra forward pass
+    # measures how much of early's response is already present at initialization.
+    if head is None:
+        torch.manual_seed(1218)
+        head = ActionCondition("early").to(p._device)
+    if predict_touch:
+        predictions = [
+            r for i in range(rank, len(ds.forks), world) for r in forecast(p, head, ds, i, stats)
+        ]
+        save(out / f"forecasts_{rank}.json", predictions)
     sync()
     if rank == 0:
         recs = []
@@ -92,13 +92,17 @@ def evaluate(p, head, stats, out, rank, world, sync):
             records = read(out / f"windows_{j}.json")
             actions = np.load(out / f"actions_{j}.npy", allow_pickle=False)
             recs.extend(zip(records, actions, strict=True))
-            if head is not None:
+            if trained:
                 swaps.extend(read(out / f"swap_{j}.json"))
+        if predict_touch:
+            forecasts = [r for j in range(world) for r in read(out / f"forecasts_{j}.json")]
+            assert len(forecasts) == 172
+            save(out / "forecasts.json", forecasts)
         recs.sort(key=lambda x: x[0]["row"])
         assert [r["row"] for r, _ in recs] == rows
         save(out / "final_dev.json", [r for r, _ in recs])
         np.save(out / "final_actions.npy", np.stack([a for _, a in recs]))
-        if head is not None:
+        if trained:
             assert len(swaps) == 172
             save(out / "swaps.json", swaps)
     sync()

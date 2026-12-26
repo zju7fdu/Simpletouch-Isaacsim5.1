@@ -4,7 +4,8 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd)
 cd "${F3_ROOT:-$here/..}"
-[[ -s manifest.sha256 && -d src && -s inputs/s0.sha256 ]] || { echo "Use the private deployment folder";exit 2; }
+[[ "$PWD/f3" == "$here" ]] || { echo "Unset F3_ROOT";exit 2; }
+bash "$here/prepare.sh"
 base=${PYTHON311:-python3.11}
 if [[ ! -x .venv/bin/python ]]; then
     if command -v "$base" >/dev/null; then
@@ -23,7 +24,7 @@ py=$PWD/.venv/bin/python
 "$py" -m pip install --no-cache-dir -U pip 'setuptools<81' wheel
 "$py" -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu128 \
     torch==2.7.0+cu128 torchvision==0.22.0+cu128
-"$py" -m pip install --no-cache-dir -r "$here/requirements.txt"
+"$py" -m pip install --no-cache-dir -c "$here/constraints.txt" -r "$here/requirements.txt"
 "$py" -m pip check
 "$py" -m pip freeze > environment.txt
 "$py" -c 'import torch; print(torch.__version__,torch.version.cuda,torch.cuda.device_count())'
