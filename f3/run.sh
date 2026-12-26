@@ -30,6 +30,7 @@ if [[ $mode == report ]]; then exec "$py" -Bu "$app/report.py"; fi
 "$py" -Bu "$app/audit.py"
 if [[ $mode == audit ]];then exec "$py" -Bu "$app/selftest.py";fi
 if [[ $mode == test ]];then
+    "$py" -Bu "$app/hardware_test.py"
     "$py" -Bu "$app/selftest.py"
     "$py" -Bu "$app/report_test.py"
     GLOO_SOCKET_IFNAME=lo "$py" -Bu "$app/resume_test.py"
@@ -37,20 +38,12 @@ if [[ $mode == test ]];then
 fi
 if [[ $mode == signal ]];then exec "$py" -Bu "$app/signal_check.py";fi
 if [[ $mode == probe ]];then exec "$py" -Bu "$app/probe.py";fi
-[[ ${ST_GPUS:-4} == 4 ]] || { echo 'Requires 4 visible H100 GPUs';exit 2; }
+[[ ${ST_GPUS:-4} == 4 ]] || { echo 'Requires 4 visible H20 or H100 GPUs of the same model';exit 2; }
 if [[ $mode == ablation ]];then
     [[ -s results/early/complete.json && -s results/late/complete.json && -s results/S0/complete.json ]] || { echo 'Ablation requires both complete paired runs';exit 2; }
 fi
 nvidia-smi --query-gpu=index,name,memory.total,memory.free --format=csv
-"$py" -Bu - <<'PY'
-import torch,shutil
-assert torch.cuda.device_count()==4,'Expose exactly four GPUs via CUDA_VISIBLE_DEVICES'
-for i in range(4):
-    p=torch.cuda.get_device_properties(i)
-    assert 'H100' in p.name and p.total_memory>=75*2**30,(i,p)
-    assert torch.cuda.mem_get_info(i)[0]>40*2**30,'Need free GPUs'
-assert shutil.disk_usage('.').free>40*2**30,'Reserve >40 GiB for checkpoints after setup'
-PY
+"$py" -Bu "$app/hardware.py"
 "$py" -Bu "$app/selftest.py"
 launch=("$py" -Bu -m torch.distributed.run --standalone --nnodes=1 --nproc-per-node=4 --max-restarts=0 "$app/train.py")
 "${launch[@]}" check

@@ -6,7 +6,7 @@
 
 Git 保存 F3 代码、测试、5.1 补丁与哈希。S0 第 20,000 步权重、T3、分词器、训练与开发数据合计约 16 GiB，需由持有者私下传入。仅凭公共仓库无法重建这些资产。数据只放在可信训练节点的独立目录，不要提交到 Git。
 
-单机 Linux x86_64，4 × H100 80 GB，驱动支持 CUDA 12.8，建议 256 GiB 主机内存、启动前至少 100 GiB 可用本地盘。先装 Git、Bash、GNU coreutils、flock、rsync，以及 Python 3.11 含 venv 或 uv。安装需连接 GitHub、PyTorch 和 PyPI，运行阶段无需 Ray 集群或 Isaac Sim。以下命令假定 f3 分支已发布。
+单机 Linux x86_64，4 × H20 96 GB 或 4 × H100 80 GB，驱动支持 CUDA 12.8，建议 256 GiB 主机内存、启动前至少 100 GiB 可用本地盘。先装 Git、Bash、GNU coreutils、flock、rsync，以及 Python 3.11 含 venv 或 uv。安装需连接 GitHub、PyTorch 和 PyPI，运行阶段无需 Ray 集群或 Isaac Sim。以下命令假定 f3 分支已发布。
 
 先在服务器克隆，记下并核对发布的提交号。
 
@@ -41,12 +41,16 @@ ST_GPUS=4 bash f3/run.sh train
 cat results/REPORT.md
 ```
 
-安装脚本只写本项目的 .venv。解释器命令名不同时可设 PYTHON311=/absolute/path/to/python。训练要求恰好四张可见 GPU，自动执行数据与四卡预检。只做单项复核时可用下表命令。
+依赖安装在项目的 .venv 中。解释器命令名不同时可设 PYTHON311=/absolute/path/to/python。训练使用调度器分配的四张同型号整卡。若节点暴露了更多设备，请只选择分配给本作业的四张卡。ST_GPUS=4 只校验卡数，不负责选择设备。H20 和 H100 使用相同的命令、全局批次和训练预算。
+
+启动器及每个训练进程共用硬件检查。要求 SM 9.0、原生 BF16、NCCL、单卡总显存至少 75 GiB、每卡剩余显存大于 40 GiB。安装后工作盘还需大于 40 GiB 可用空间。设备名、显存和 BF16 检查结果写入 check0.json 至 check3.json。更换 GPU 型号或更新代码时使用新目录，保留原目录的回执与断点。
+
+只验证四卡、暂不训练时执行 `ST_GPUS=4 bash f3/run.sh check`。正式 train 和额外 ablation 均自动执行同一套检查，包括真实模型前后向、NCCL 归约和零更新检查。硬件识别的模拟测试无法代替此步骤。
 
 | bash f3/run.sh 的参数 | 实际范围 |
 |---|---|
 | audit | CPU 核对哈希、动作来源、时间索引、分区、归一化与掩码 |
-| test | audit 加合成预测、报告负例、四进程 CPU Gloo 合成参数训练与断点恢复。需要本机回环通信 |
+| test | audit 加硬件识别与拒绝条件模拟、合成预测、报告负例、四进程 CPU Gloo 合成参数训练与断点恢复。需要本机回环通信 |
 | probe | 单卡真实 S0 的 18 层响应、梯度、双时距隔离、同图同编码与固定噪声策略一致性，零训练更新 |
 | signal | 单卡只读训练分区，对比冻结 T3 下换七臂、换夹爪和重复命令的真实特征距离 |
 | check | 四卡 NCCL、微型优化器更新与恢复、各卡真实模型探针及第一批完整梯度归约，零模型更新 |

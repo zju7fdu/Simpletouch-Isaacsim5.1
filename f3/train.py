@@ -11,10 +11,10 @@ from evaluate import evaluate
 from probe import probe
 from receipts import digest, outputs, verify
 from distributed_test import check_optimizer
+from hardware import WORLD, check_hardware
 
 OUT = WORK / "results"
 RANK = int(os.environ.get("LOCAL_RANK", 0))
-WORLD = 4
 STEPS = 43
 
 
@@ -232,10 +232,7 @@ def run_arm(p, stats, mode, initial):
 def main():
     assert __debug__ and sys.argv[1] in ("check", "train", "ablation")
     assert int(os.environ["WORLD_SIZE"]) == WORLD and int(os.environ["RANK"]) == RANK
-    assert torch.cuda.device_count() == 4
-    torch.cuda.set_device(RANK)
-    device = torch.cuda.get_device_properties(RANK)
-    assert "H100" in device.name and device.total_memory >= 75 * 2**30
+    card = check_hardware(RANK)[0]
     dist.init_process_group("nccl", timeout=timedelta(minutes=45))
     try:
         probe_sum = torch.tensor([RANK + 1], device=f"cuda:{RANK}")
@@ -257,10 +254,14 @@ def main():
             result["global_batch"] = update(p, head, eng, ds, order(ds)[0], 0, stats)
             assert not eng.opt.state and versions == [x._version for x in p._model.parameters()]
             result["peak_allocated"] = torch.cuda.max_memory_allocated()
-            save(WORK / f"check{RANK}.json", dict(**result, signature=signed("check")))
+            save(
+                WORK / f"check{RANK}.json", dict(**result, hardware=card, signature=signed("check"))
+            )
             sync()
             if not RANK:
-                print("PASS four GPUs: NCCL, S0, all suffixes, full batch gradients, zero updates")
+                print(
+                    f"PASS 4 x {card['name']}, NCCL, S0, all suffixes, full batch gradients, zero updates"
+                )
             return
         assert read(WORK / f"check{RANK}.json")["signature"] == signed("check")
         initial = {
