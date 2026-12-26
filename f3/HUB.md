@@ -6,7 +6,7 @@
 |---|---|---|---|
 |准备|下载锁定输入，运行 CPU 验收|同左|相同 Git 提交、输入提交、运行 ID、卡数|
 |主实验|pair-a，S0 零更新评测及 late 43 步|pair-b，early 43 步|各自在真实 GPU 零更新检查通过后训练，完成后上传|
-|主汇总|collect，拉取缺项并生成报告|等待|两组的完整签名和文件校验一致才生成 main|
+|主汇总|任一节点检测到两份回执后自动汇总|同左|两组的完整签名和文件校验一致才生成 main|
 |可选对照|control-a，time 43 步|control-b，action_only 43 步|需已生成 main 并另行决定启动|
 |完整汇总|finish|等待|生成 full，Hub 保留先前的 main|
 
@@ -16,7 +16,7 @@
 
 - 每台建议 Linux x86_64，主机内存 256 GiB 以上，独立本地工作盘空余约 150 GiB。保留目录直至上传与汇总通过。每组最终专家文件约 1.61 GiB，优化器断点约 9.64 GiB，切换断点需要临时保存两份。8 卡不会把模型参数分片。
 - Git、Bash、flock、GNU coreutils、Python 3.11 含 venv 或 uv，驱动支持 PyTorch 2.7.0 的 CUDA 12.8 构建。能访问 GitHub、PyPI、PyTorch 和官方 Hugging Face。运行期间需要本机回环通信。准备后程序检查单卡可用显存大于 40 GiB、剩余工作盘大于 40 GiB。此门槛无法预测实测峰值。
-- 只在有授权的私有空间发布。两个名称为 `<HF_OWNER>/SimpleTouch-F3-inputs`（dataset）和 `<HF_OWNER>/SimpleTouch-F3-runs`（model）。本地发布者可先手动创建两个私有仓库，或允许发布命令首次创建。服务器使用仅可读输入、可读写结果的[细粒度令牌](https://huggingface.co/docs/hub/security-tokens)。请通过作业系统注入 HF_TOKEN，或在各自终端中安全输入。禁止将令牌写入脚本、Git 或命令历史。避免开启 shell 跟踪。
+- 只在有授权的私有空间发布。两个名称为 `<HF_OWNER>/SimpleTouch-F3-inputs`（dataset）和 `<HF_OWNER>/SimpleTouch-F3-runs`（model）。本地发布者可先手动创建两个私有仓库，或允许发布命令首次创建。推荐使用下文的两枚细粒度令牌。禁止将令牌写入脚本、Git 或命令历史。避免开启 shell 跟踪。
 - 可准备至少约 25 GiB 可用私有 Hub 存储，并另留版本与重传余量。两台下载同一份输入合计约 31.85 GiB，另计依赖和结果文件。配额、网络访问与令牌范围须在实际账号检查。
 - 使用两个互相独立的目录，特别是两节点共享 HOME 时。在同一台机器查看 `nvidia-smi -L` 和 `nvidia-smi topo -m`，两台均核对八张同型号整卡和机内互联。由调度器选卡。只使用已分配设备。
 
@@ -35,57 +35,38 @@ export HF_OWNER=your_namespace
 bash f3/cloud.sh publish-inputs /absolute/path/to/inputs
 ```
 
-目录应恰好含 184 个文件共 17,099,738,967 字节，包括 S0 第 20,000 步导出、T3、分词器、训练和开发记录。程序核对全部路径与 SHA-256 清单总摘要。只发布这些输入及 INPUTS.sha256，清单最后提交。记录程序打印的两行 export，在两台机器粘贴同一份。代码提交必须已在远端 f3 分支上可取。
+目录应恰好含 184 个文件共 17,099,738,967 字节，包括 S0 第 20,000 步导出、T3、分词器、训练和开发记录。程序核对全部路径与 SHA-256 清单总摘要。只发布这些输入及 INPUTS.sha256，清单最后提交。
 
-## 2　两个终端分别准备
+## 2　每台服务器只启动一次
 
-先在每台服务器选择工作盘父目录，并粘贴上一步输出的 export。两台机器使用同一个新的 F3_RUN。下例各建一个目录。共享文件系统内分别指定 NODE=a 和 NODE=b。
+输入发布成功后，本地生成 `.work/start-f3.sh`。它只带账号命名空间、代码提交号和输入提交号，不含令牌。若之前已发布过输入，设置 HF_OWNER 和已发布的 40 位 F3_INPUT_REV 后执行 `bash f3/cloud.sh package`，可单独生成当前提交的启动文件。两种方式都要求代码提交已经推至公开 f3 分支。请把同一个 start-f3.sh 放到受信任的机器上，可用 `bash start-f3.sh plan` 离线查看目标。
 
-```bash
-set -euo pipefail
-export F3_RUN=hole-f3-01
-NODE=a                 # B 上改为 b
-: "${F3_CODE:?}" "${F3_INPUT_REV:?}" "${HF_OWNER:?}"
-git clone --branch f3 --single-branch https://github.com/zju7fdu/Simpletouch-Isaacsim5.1.git "F3-$F3_RUN-$NODE"
-cd "F3-$F3_RUN-$NODE"
-git checkout --detach "$F3_CODE"
-test "$(git rev-parse HEAD)" = "$F3_CODE"
-nvidia-smi -L
-nvidia-smi topo -m
-df -h .
-free -h
-if [[ -z ${HF_TOKEN:-} ]]; then
-    read -rsp 'Hugging Face token: ' HF_TOKEN
-    echo
-    export HF_TOKEN
-fi
-ST_GPUS=8 bash f3/cloud.sh prepare
-```
+### 只在启动前提供凭据
 
-prepare 按[完整的 Hub 提交号下载](https://huggingface.co/docs/huggingface_hub/guides/download)，逐文件校验再安装训练环境，锁定上游 SimpleTouch 版本和补丁，运行离线审计与合成测试。失败后保留当前目录，排除故障再运行 prepare。配置保存于 .work/job.json，不含令牌。后续在对应目录使用同一分配和令牌，cloud.sh 默认 8 卡，run.sh 默认 4 卡。
+推荐由作业调度器把以下两个 Secret 注入每台训练机器。交互式启动时也可以按提示分别输入一次。每台机器只需要在启动时配置，后续自动切换。
 
-## 3　两台并行，成功后只在一台汇总
+|变量|私有 inputs 数据集|私有 runs 模型仓库|用途|
+|---|---|---|---|
+|F3_HF_DOWNLOAD_TOKEN|只读|只读|下载和校验输入，检查结果仓库|
+|F3_HF_UPLOAD_TOKEN|不给权限|读写|登记任务，上传、取回和汇总结果|
 
-A 节点执行
+Hugging Face [细粒度权限](https://huggingface.co/docs/hub/security-tokens)对同一列表中的仓库统一生效。若只配置一枚服务器令牌，将其作为 F3_HF_TOKEN 注入，并对两个选中的仓库授权读写。这会额外允许改写训练输入。请勿同时配置单令牌和双令牌。只授权指定仓库，保留本地发布者的凭据在本机。启动器忽略已有 HF_TOKEN，仅对需要访问 Hub 的子进程设置当前凭据。Git、依赖安装和训练进程不继承这些环境变量。
 
-```bash
-bash f3/cloud.sh pair-a
-```
+### 选择一种启动方式
 
-B 节点执行
+- 两台机器独立运行时，在 A 的工作盘执行 `bash start-f3.sh a`，在 B 的工作盘执行 `bash start-f3.sh b`。两台可并行。
+- 若控制机已能通过 SSH 非交互式访问两台机器，且**远端非交互 shell 中已注入凭据并分配 GPU**，可只在控制机执行 `bash start-f3.sh ssh hosts.txt`。hosts.txt 每行一个 SSH 别名，依次为 A、B。主机密钥须已核验。脚本通过标准输入传输启动代码与公开配置，控制机上的令牌不转发。仅配置控制机的环境变量不会给远端登录会话授权。
+- 一台八卡机器串行运行可用 `bash start-f3.sh both`。请勿用此方式接管已由 a 或 b 登记的任务。
 
-```bash
-bash f3/cloud.sh pair-b
-```
+每台默认在当前目录创建 SimpleTouch-hole-f3-01-a 或 -b，SSH 下通常从远端主目录开始。可以在各工作节点设置 F3_WORKDIR 指向工作盘。默认 ST_GPUS=8，运行名 F3_RUN=hole-f3-01，两台必须一致。同一运行中不更换提交、角色、凭据所属仓库或工作目录。启动器从公开 GitHub 仓库检出固定提交，拉取并校验输入，安装环境、做 CPU 及真实 GPU 预检，训练和上传。无需另跑 prepare、pair-a 或 pair-b。
 
-这两条会先在私有结果仓库写入运行身份和组占用记录，检查写入权限。随后每台各自运行真实 GPU 预检及训练。子进程移除环境中的 HF_TOKEN 并设置 HF_HUB_OFFLINE。每台成功时输出带提交号的 receipt.json 路径。**两边都成功之后**仅在 A 节点执行
+## 3　自动汇总与中断恢复
 
-```bash
-bash f3/cloud.sh collect
-cat results/REPORT.md
-```
+每台成功上传自己的端点后查看两份 receipt.json。若只完成一组，日志出现 Report pending，该机即可退出。看到两份回执的节点校验方法、签名、文件哈希和训练步数，生成并上传 `runs/<F3_RUN>/main/REPORT.md` 和相关明细。两机同时汇总时相同文件可复用，冲突会报错。以 main/receipt.json 为主报告发布完成的标志。
 
-汇总只需 CPU。下载并校验另一台的结果，验证全套哈希及训练步数，按相同起点重新计算配对统计，不对两台的平均值直接相减。查看第 10 步七臂双向正确率、交换间隔、生成误差，再看恢复七臂、偏航 J1 和首跳保护。开发集仅 12 个初态，单种子离线结果不能证明闭环成功率上升。
+断网或中断后在原目录重跑同一条启动命令。训练未完会检查本地断点，训练完成会跳过训练只补传，已有远端组回执会跳过该组。若两台日志都只显示等待，可在任一原节点重跑相同命令检查汇总。检查第 10 步七臂双向正确率、交换间隔、生成误差及恢复动作误差、偏航 J1 和首跳保护。只有 12 个开发集初态，不能据此推断闭环成功率。
+
+下方手动操作仅用于分步运行或故障排查。进入已经检出的目录，设置相同 HF_OWNER、F3_INPUT_REV、F3_RUN 和 ST_GPUS，调用 `bash f3/cloud.sh prepare` 时用下载令牌作为 HF_TOKEN。调用 `bash f3/cloud.sh pair-a`、`pair-b`、`send`、`collect`、可选对照及 `finish` 时改用结果仓库令牌。手动模式需要自行执行 collect。手动入口使用 HF_TOKEN 或本机 Hub 登录。
 
 ## 4　可选的独立对照
 

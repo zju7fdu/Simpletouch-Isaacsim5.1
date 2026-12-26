@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One node. Use a separate directory for each fixed experiment.
 set -euo pipefail
+unset HF_TOKEN HUGGING_FACE_HUB_TOKEN F3_HF_DOWNLOAD_TOKEN F3_HF_UPLOAD_TOKEN F3_HF_TOKEN
 umask 077
 ulimit -c 0
 app=$(cd "$(dirname "$0")" && pwd)

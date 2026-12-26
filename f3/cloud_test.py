@@ -100,6 +100,8 @@ def node(path):
 
 def execute(role):
     run = cloud.Run()
+    if role in cloud.BASE_ROLES:
+        assert run.next_action(role) == "train"
     run.before(role)
     for m in cloud.ROLES[role]:
         fixture(cloud.ROOT / "results", m)
@@ -113,7 +115,11 @@ def execute(role):
                 signature=dict(sig, method="check", steps=0, aux=0.01),
             ),
         )
+    if role in cloud.BASE_ROLES:
+        assert cloud.Run().next_action(role) == "send"
     cloud.Run().send(role)
+    if role in cloud.BASE_ROLES:
+        assert cloud.Run().next_action(role) == "uploaded"
     cloud.Run().send(role)  # idempotent upload
     reject(lambda: cloud.Run().before(role))
 
@@ -123,23 +129,37 @@ def test(tmp, hub):
     for p in (a, b, c):
         node(p)
     with host(a):
+        with patch.dict(os.environ, HF_TOKEN="placeholder-secret"):
+            launcher = cloud.package_launcher("local", "a" * 40).read_text()
+            assert "placeholder-secret" not in launcher and "HF_OWNER=local" in launcher
+            assert "F3_INPUT_REV=" + "a" * 40 in launcher and "F3_CODE=" + "b" * 40 in launcher
+            reject(lambda: cloud.package_launcher("bad owner", "a" * 40))
+            reject(lambda: cloud.package_launcher("local", "main"))
         hub.private = False
         reject(cloud.Run)
         hub.private = True
         with patch.dict(os.environ, F3_INPUT_REV="c" * 40):
             reject(cloud.Run)
         reject(lambda: cloud.Run().before("control-a"))
+        reject(lambda: cloud.Run().next_action("control-a"))
         cloud.Run().before("pair-a")
         with host(b):
             reject(lambda: cloud.Run().before("pair-a"))
         execute("pair-a")
+        cloud.Run().collect_ready()
+        assert "runs/mock/main/receipt.json" not in hub.commits[-1]
         reject(lambda: cloud.Run().collect(False))
     with host(b):
         run = cloud.Run()
         reject(lambda: run.repo.publish({}, run.prefix + "job.json", b"different"))
         execute("pair-b")
     with host(a):
-        cloud.Run().collect(False)
+        cloud.Run().collect_ready()
+        assert "runs/mock/main/receipt.json" in hub.commits[-1]
+        before = hub.rev
+        with host(b):
+            cloud.Run().collect_ready()
+        assert before == hub.rev
         assert (a / "results/early/experts.pt").is_file()
         execute("control-a")
     with host(b):
@@ -171,5 +191,5 @@ if __name__ == "__main__":
     ):
         test(Path(folder), hub)
     print(
-        "PASS offline Hub: synthetic pair, controls, reports, conflict retry, idempotence, public/missing/mixed/corrupt rejection"
+        "PASS offline Hub: auto train/send/skip, auto report, controls, conflict retry, idempotence, public/missing/mixed/corrupt rejection"
     )

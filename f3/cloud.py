@@ -14,6 +14,7 @@ from schedule import ROLES, WORLD
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / ".work"
+LAUNCHER = ROOT / "tools" / "f3_start.sh"
 SUMMARY = (
     "REPORT.md",
     "comparison.json",
@@ -35,7 +36,12 @@ def read(path):
 
 
 def commit():
-    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    env = dict(os.environ)
+    for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
+        env.pop(key, None)
+    return subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, env=env
+    ).strip()
 
 
 def repos(owner):
@@ -44,6 +50,22 @@ def repos(owner):
         "Set HF_OWNER to the private Hub namespace",
     )
     return owner + "/SimpleTouch-F3-inputs", owner + "/SimpleTouch-F3-runs"
+
+
+def package_launcher(owner, revision):
+    # Only embed validated, non-secret identifiers. Credentials stay on the workers.
+    repos(owner)
+    code = commit()
+    require(all(re.fullmatch(r"[0-9a-f]{40}", v) for v in (code, revision)), "Invalid release IDs")
+    binds = f"export HF_OWNER={owner} F3_CODE={code} F3_INPUT_REV={revision}"
+    template = LAUNCHER.read_text()
+    require(template.count("# F3_RELEASE_CONFIG") == 1, "Unexpected launcher template")
+    tmp = CACHE / "start-f3.tmp"
+    tmp.write_text(template.replace("# F3_RELEASE_CONFIG", binds))
+    script = CACHE / "start-f3.sh"
+    tmp.replace(script)
+    print("Worker launcher (no credentials):", script)
+    return script
 
 
 def publish_inputs(folder):
@@ -56,6 +78,7 @@ def publish_inputs(folder):
     print("Keep this revision for BOTH nodes:")
     print("export HF_OWNER=" + os.environ["HF_OWNER"] + " F3_INPUT_REV=" + revision + " ST_GPUS=8")
     print("export F3_CODE=" + commit())
+    package_launcher(os.environ["HF_OWNER"], revision)
 
 
 def config(new=False):
@@ -202,6 +225,37 @@ class Run:
         )
         return refs, main_ref
 
+    def next_action(self, role):
+        """Retry a transfer without spending any additional training steps."""
+        require(role in BASE_ROLES, "Automatic mode only covers the primary pair")
+        marker = self.prefix + role + "/receipt.json"
+        if self.repo.metadata(self.rev, [marker]):
+            self.receipt(role, {})
+            return "uploaded"
+        if all((ROOT / "results" / mode / "complete.json").is_file() for mode in ROLES[role]):
+            # send() rechecks the claim, signatures, hashes and all step numbers.
+            return "send"
+        return "train"
+
+    def collect_ready(self):
+        """Let the last finisher collect. A simultaneous second publish is write-once."""
+        markers = {r: self.prefix + r + "/receipt.json" for r in (*BASE_ROLES, "main")}
+        present = self.repo.metadata(self.rev, markers.values())
+        pending = [r for r in BASE_ROLES if markers[r] not in present]
+        if pending:
+            require(markers["main"] not in present, "Main exists with missing source receipts")
+            print("Upload complete. Report pending:", ", ".join(pending))
+            return
+        if markers["main"] in present:
+            refs = {r: self.receipt(r, {})[1] for r in BASE_ROLES}
+            summary, _ = self.receipt("main", refs)
+            self.repo.pull(
+                self.rev, {self.prefix + "main/" + n: h for n, h in summary.items()}, self.stage
+            )
+            print("Verified existing report", self.job["outputs"], self.rev, markers["main"])
+            return
+        self.collect(False)
+
     def before(self, role):
         marker = self.prefix + role + "/receipt.json"
         require(
@@ -261,8 +315,15 @@ def main(command, *args):
         inspect_inputs(Path(args[0]))
     elif command == "publish-inputs":
         publish_inputs(Path(args[0]))
+    elif command == "package":
+        package_launcher(os.getenv("HF_OWNER"), os.getenv("F3_INPUT_REV", ""))
     elif command == "prepare":
         prepare()
+    elif command == "next":
+        (role,) = args
+        print(Run().next_action(role))
+    elif command == "collect-ready":
+        Run().collect_ready()
     elif command in ("before", "send"):
         (role,) = args
         require(role in ROLES, "Invalid role")

@@ -1,6 +1,6 @@
 # SimpleTouch for Isaac Sim 5.1 · F3
 
-**F3 研究分支**　[单机四卡或八卡](f3/README.md)支持 H20、H100。[双机部署指南](f3/HUB.md)说明如何在两台八卡机器并行跑对照，并通过私有 Hugging Face 仓库交换数据与结果。使用 S0 导出权重，比较动作条件提前进入注意力与晚期 FiLM。以下为基础模型的训练及仿真说明。
+**F3 研究分支**　[单机四卡或八卡](f3/README.md)支持 H20、H100。[双机部署指南](f3/HUB.md)提供单脚本启动方式，按版本拉取代码和数据，在两台八卡机器上并行跑对照，自动上传结果并汇总。使用 S0 导出权重，比较动作条件提前进入注意力与晚期 FiLM。以下为基础模型的训练及仿真说明。
 
 SimpleTouch Fast training and closed-loop evaluation for **UniVTAC Insert Hole** on Isaac Sim 5.1.
 
